@@ -12,7 +12,7 @@ namespace PlayroomsCoop
     {
         public const string Guid = "com.playroomscoop.mod";
         public const string Name = "Playrooms Co-op";
-        public const string Version = "1.2.1";
+        public const string Version = "1.2.2";
         public const string PRCNG = "621585539";
 
         internal static new ManualLogSource Log;
@@ -26,6 +26,7 @@ namespace PlayroomsCoop
         internal static ConfigEntry<int> SendRate;
         internal static ConfigEntry<bool> ForceSteamRelay;
         internal static ConfigEntry<float> EntitySenseRadius, AmbientScareMultiplier;
+        internal static ConfigEntry<bool> RepeatScaresInCoop;
         internal static ConfigEntry<bool> SyncBalls, SyncPits, SyncEntity, SyncDayTime, SyncUpgrades, SyncObjects, SharedWallet, SyncDoors, KeepDoorsOpen, SyncUnlocks, SyncBoards, SyncProps, UseHostSave;
         internal static ConfigEntry<string> PitDropStyle;
         internal static ConfigEntry<bool> ReplayBroom, SyncSusanne, ClientVents, FixStrayBalls, CoopRespawn, BetterUnstuck, ShowBroom, CheckHostSave, MainMenuButton;
@@ -61,6 +62,7 @@ namespace PlayroomsCoop
             EntitySenseRadius = Config.Bind("World", "EntitySenseRadius", 3f, "Meters. Any player this close to the entity is noticed even without being seen, so nobody can sneak up behind it. 0 = off.");
             SyncProps = Config.Bind("World", "SyncLooseObjects", true, "Tables, chairs and other loose objects moved by one player move for everyone.");
             AmbientScareMultiplier = Config.Bind("World", "AmbientScareMultiplier", 1.5f, "Daytime scares (flickering lamps, footsteps, peeks...) per extra player in the world: 1.5 = 2 players 1.5x, 3 players 2x, 4 players 2.5x, with shorter gaps between them. 1 = same as solo, max 2. Cozy mode is never changed. The night entity is not affected.");
+            RepeatScaresInCoop = Config.Bind("World", "RepeatScaresInCoop", true, "In co-op with more than one player in the world, daytime scares that normally happen only once per save can happen again, at most every 4 days. Scares with a cutscene stay one time. Back to normal when you play solo.");
             UseHostSave = Config.Bind("World", "PlayOnHostSave", true, "Clients play a copy of the host's save; their own save is set aside and restored after the session. Off = each player loads their own save and they're merged.");
             CheckHostSave = Config.Bind("World", "CheckHostSave", true, "Check the host's save before loading it and refuse anything that isn't a normal Playrooms save. Leave this on.");
             PitDropStyle = Config.Bind("World", "PitDropStyle", "vacuum", "How other players' balls arrive in your pit: vacuum, handvacuum, flight (arc from the player) or robot (old behaviour).");

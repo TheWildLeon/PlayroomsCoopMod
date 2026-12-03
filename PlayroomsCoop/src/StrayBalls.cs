@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
 using UnityEngine;
 
@@ -27,7 +28,12 @@ namespace PlayroomsCoop
         private static float _nextStrayPass = 10f;
         private static readonly System.Random _strayRng = new System.Random(718293);
 
-        private const int StrayPerFrame = 40;
+        // was 40 a frame and 1500 spots gathered a frame, too much on slower pcs
+        // private const int StrayPerFrame = 40;
+        private const int StrayPerFrame = 13;
+        private const int GatherPerFrame = 237;
+        private const float StrayFrameMs = 0.635f;
+        private const float StrayIdleCheckEvery = 1.85f;
         private const float StrayMaxShare = 0.03f;
         private static readonly float[] SightHeights = { 0.3f, 1.2f, 2.2f };
 
@@ -135,21 +141,46 @@ namespace PlayroomsCoop
             return false;
         }
 
+        // only look around now and then when theres nothing to check
+        private static float _nextStrayIdleCheck;
+        private static readonly Stopwatch _strayFrameTimer = new Stopwatch();
+
+        private static bool StrayIsIdle()
+        {
+            if (_strayFilling) return false;
+            if (_strayScan.Count > 0) return false;
+            if (_strayRecheck.Count > 0) return false;
+            return _strayRoomRequest == null;
+        }
+
+        private static bool StrayOutOfTime()
+        {
+            float spent = (float)_strayFrameTimer.Elapsed.TotalMilliseconds;
+            return spent > StrayFrameMs;
+        }
+
         private static void StrayTick(float now)
         {
             if (!InGameWorld() || !StrayBind()) return;
+
+            if (StrayIsIdle() && now < _nextStrayIdleCheck) return;
+            _nextStrayIdleCheck = now + StrayIdleCheckEvery;
+            _strayFrameTimer.Restart();
+
             try { if (Convert.ToBoolean(R.GetStatic(R.T("TwoPixels.Hotel.HotelNavMesh"), "IsRebuilding"))) return; } catch { }
             IntPtr world = R.Ptr(_ballService);
             if (world != _strayWorld)
             {
                 _strayWorld = world; _strayScan.Clear(); _strayFound.Clear(); _strayRecheck.Clear(); _strayOk.Clear();
-                _gather.Clear(); _strayFilling = false; _nextStrayPass = now + 8f; _strayLastDay = -1; _strayRetries = 0;
+                _gather.Clear(); _gatherCount = -1; _strayFilling = false; _nextStrayPass = now + 8f; _strayLastDay = -1; _strayRetries = 0;
                 _navVertCount = -1; _navTris = null; _navVerts = null; _parts.Clear(); _strayRoomRequest = null;
                 return;
             }
 
             int budget = StrayPerFrame;
-            while (budget > 0 && _strayRecheck.Count > 0)
+            // first version, no time limit so a slow navmesh could eat the frame
+            // while (budget > 0 && _strayRecheck.Count > 0)
+            while (budget > 0 && _strayRecheck.Count > 0 && !StrayOutOfTime())
             {
                 var spot = _strayRecheck.Dequeue();
                 var room = R.Get(spot, "_room");
@@ -160,7 +191,8 @@ namespace PlayroomsCoop
             }
 
             MarkVisitedTick(now);
-            if (_strayFilling) { GatherSome(1500); return; }
+            // if (_strayFilling) { GatherSome(1500); return; }
+            if (_strayFilling) { GatherSome(GatherPerFrame); return; }
             if (_strayScan.Count == 0 && _strayRoomRequest != null)
             {
                 string only = _strayRoomRequest; _strayRoomRequest = null;
@@ -180,6 +212,7 @@ namespace PlayroomsCoop
             }
             for (; budget > 0 && _strayCursor < _strayScan.Count; budget--, _strayCursor++)
             {
+                if (StrayOutOfTime()) break;
                 var (room, idx, spot) = _strayScan[_strayCursor];
                 CheckStray(room, idx, spot, false);
             }
@@ -195,6 +228,7 @@ namespace PlayroomsCoop
             RefreshIslands();
             _strayScan.Clear(); _strayFound.Clear(); _gather.Clear();
             _strayCursor = 0; _strayChecked = 0; _strayNoMesh = 0; _strayIslands = 0; _gatherRoom = 0; _gatherSpot = 0;
+            _gatherCount = -1;
             if (onlyRoom != null)
             {
                 if (_rooms.TryGetValue(onlyRoom, out var only) && Alive(only)) _gather.Add((onlyRoom, only));
@@ -218,37 +252,101 @@ namespace PlayroomsCoop
             _strayFilling = true;
         }
 
+        // tried this first, it read the room again every frame and grabbed 1500 spots at once
+        // private static void GatherSome(int n)
+        // {
+        //     while (n > 0 && _gatherRoom < _gather.Count)
+        //     {
+        //         var (id, room) = _gather[_gatherRoom];
+        //         bool hidden = false;
+        //         try { hidden = Alive(room) && Convert.ToBoolean(R.Get(room, "IsHidden")); } catch { }
+        //         var spots = Alive(room) && !hidden ? R.Get(room, "_ballSpots") : null;
+        //         int count = spots != null ? R.Count(spots) : 0;
+        //         for (; n > 0 && _gatherSpot < count; _gatherSpot++, n--)
+        //         {
+        //             var spot = R.At(spots, _gatherSpot);
+        //             if (spot == null || R.Get<bool>(spot, "IsCollected")) continue;
+        //             if (_strayOk.TryGetValue(R.Ptr(spot), out var okAt) && Dist(okAt, (Vector3)R.Get(spot, "Position")) < 0.05f) continue;
+        //             _strayScan.Add((id, _gatherSpot, spot));
+        //         }
+        //         if (_gatherSpot >= count) { _gatherRoom++; _gatherSpot = 0; }
+        //     }
+        //     if (_gatherRoom >= _gather.Count) _strayFilling = false;
+        // }
+
+        // the room being gathered stays open between frames
+        private static object _gatherSpots;
+        private static int _gatherCount = -1;
+
         private static void GatherSome(int n)
         {
             while (n > 0 && _gatherRoom < _gather.Count)
             {
-                var (id, room) = _gather[_gatherRoom];
-                bool hidden = false;
-                try { hidden = Alive(room) && Convert.ToBoolean(R.Get(room, "IsHidden")); } catch { }
-                var spots = Alive(room) && !hidden ? R.Get(room, "_ballSpots") : null;
-                int count = spots != null ? R.Count(spots) : 0;
-                for (; n > 0 && _gatherSpot < count; _gatherSpot++, n--)
+                if (StrayOutOfTime()) return;
+                if (_gatherCount < 0) OpenGatherRoom();
+
+                string roomId = _gather[_gatherRoom].id;
+                if (!Alive(_gather[_gatherRoom].room)) _gatherSpot = _gatherCount;
+
+                for (; n > 0 && _gatherSpot < _gatherCount; _gatherSpot++, n--)
                 {
-                    var spot = R.At(spots, _gatherSpot);
+                    var spot = R.At(_gatherSpots, _gatherSpot);
                     if (spot == null || R.Get<bool>(spot, "IsCollected")) continue;
-                    if (_strayOk.TryGetValue(R.Ptr(spot), out var okAt) && Dist(okAt, (Vector3)R.Get(spot, "Position")) < 0.05f) continue;
-                    _strayScan.Add((id, _gatherSpot, spot));
+                    if (AlreadyFine(spot)) continue;
+                    _strayScan.Add((roomId, _gatherSpot, spot));
                 }
-                if (_gatherSpot >= count) { _gatherRoom++; _gatherSpot = 0; }
+
+                if (_gatherSpot >= _gatherCount) NextGatherRoom();
             }
+
             if (_gatherRoom >= _gather.Count) _strayFilling = false;
+        }
+
+        private static void OpenGatherRoom()
+        {
+            var room = _gather[_gatherRoom].room;
+            _gatherSpots = null;
+            _gatherCount = 0;
+            if (!Alive(room)) return;
+
+            bool hidden = R.Has(room, "IsHidden") && Convert.ToBoolean(R.Get(room, "IsHidden"));
+            if (hidden) return;
+
+            _gatherSpots = R.Get(room, "_ballSpots");
+            if (_gatherSpots != null) _gatherCount = R.Count(_gatherSpots);
+        }
+
+        private static void NextGatherRoom()
+        {
+            _gatherRoom++;
+            _gatherSpot = 0;
+            _gatherCount = -1;
+            _gatherSpots = null;
+        }
+
+        private static bool AlreadyFine(object spot)
+        {
+            if (!_strayOk.TryGetValue(R.Ptr(spot), out var okAt)) return false;
+            var spotAt = (Vector3)R.Get(spot, "Position");
+            return Dist(okAt, spotAt) < 0.05f;
         }
 
         private static void CheckStray(string room, int idx, object spot, bool immediate)
         {
             if (R.Get<bool>(spot, "IsCollected")) return;
             var inst = R.Get(spot, "Instance");
-            if (inst != null && SafeBool(inst, "IsActive") && Speed2(inst) > 0.01f) return;
-            Vector3 p = inst != null && SafeBool(inst, "IsActive") ? ((Component)inst).transform.position : (Vector3)R.Get(spot, "Position");
+            // asked the ball if it was active twice and read the spot twice, wasteful
+            // if (inst != null && SafeBool(inst, "IsActive") && Speed2(inst) > 0.01f) return;
+            // Vector3 p = inst != null && SafeBool(inst, "IsActive") ? ((Component)inst).transform.position : (Vector3)R.Get(spot, "Position");
+            bool ballIsOut = inst != null && SafeBool(inst, "IsActive");
+            if (ballIsOut && Speed2(inst) > 0.01f) return;
+            Vector3 spotAt = (Vector3)R.Get(spot, "Position");
+            Vector3 p = ballIsOut ? ((Component)inst).transform.position : spotAt;
             _strayChecked++;
             bool inBounds = InBounds(p, out var nav);
             if (nav.HasValue && !NearBaked(spot, p) && OnRaisedIsland(nav.Value, out var playTo) && playTo.HasValue) { inBounds = false; nav = playTo; _strayIslands++; }
-            if (inBounds) { _strayOk[R.Ptr(spot)] = (Vector3)R.Get(spot, "Position"); return; }
+            // if (inBounds) { _strayOk[R.Ptr(spot)] = (Vector3)R.Get(spot, "Position"); return; }
+            if (inBounds) { _strayOk[R.Ptr(spot)] = spotAt; return; }
             if (nav == null) { _strayNoMesh++; return; }
             var to = nav.Value + new Vector3((float)(_strayRng.NextDouble() - 0.5) * 0.6f, _ballR + 0.05f, (float)(_strayRng.NextDouble() - 0.5) * 0.6f);
             if (immediate) MoveStray(room, idx, to);

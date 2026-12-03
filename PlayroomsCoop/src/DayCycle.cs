@@ -38,6 +38,7 @@ namespace PlayroomsCoop
             if (now < _nextDirectorCheck) return;
             _nextDirectorCheck = now + 5f;
             float mult = ScareMultiplier();
+            ReopenOneTimeScares(now, mult);
             if (!Alive(_director))
             {
                 _director = null;
@@ -80,8 +81,116 @@ namespace PlayroomsCoop
             Plugin.Log.LogInfo($"[Scares] daytime scares x{mult:F1} ({_scarePlayers} in the world): " + string.Join(", ", parts));
         }
 
+        // one time scares come back in co-op, the multiplier burns through them too fast
+        private const int ScareComebackDays = 4;
+        private const float CueCheckEvery = 7.3f;
+        private const string CueTypeName = "TwoPixels.EasterEgg.HorrorCue";
+        private const string CutsceneTypeName = "TwoPixels.EasterEgg.HorrorCutsceneAction";
+
+        private static readonly Dictionary<IntPtr, ReopenedScare> _reopenedScares = new Dictionary<IntPtr, ReopenedScare>();
+        private static float _nextCueCheck;
+        private static bool _cutsceneTypeMissingLogged;
+
+        private class ReopenedScare
+        {
+            public object Cue;
+            public int OldCooldownDays;
+        }
+
+        private static void ReopenOneTimeScares(float now, float mult)
+        {
+            if (now < _nextCueCheck) return;
+            _nextCueCheck = now + CueCheckEvery;
+
+            bool wanted = Plugin.RepeatScaresInCoop.Value && mult > 1.01f;
+            if (!wanted)
+            {
+                PutScaresBack();
+                return;
+            }
+
+            var cueType = R.T(CueTypeName);
+            if (cueType == null) return;
+
+            int reopened = 0;
+            foreach (var cue in R.FindAll(cueType))
+            {
+                IntPtr key = R.Ptr(cue);
+                if (_reopenedScares.ContainsKey(key)) continue;
+                if (R.Get<bool>(cue, "repeatable")) continue;
+                if (PlaysCutscene(cue)) continue;
+
+                var saved = new ReopenedScare();
+                saved.Cue = cue;
+                saved.OldCooldownDays = R.Get<int>(cue, "repeatCooldownDays");
+                _reopenedScares[key] = saved;
+
+                R.Set(cue, "repeatable", true);
+                R.Set(cue, "repeatCooldownDays", ScareComebackDays);
+                reopened++;
+            }
+
+            RefreshReopenedScares();
+
+            if (reopened > 0) Plugin.Log.LogInfo($"[Scares] {reopened} one time scares can come back every {ScareComebackDays} days while in co-op");
+        }
+
+        private static void RefreshReopenedScares()
+        {
+            foreach (var saved in _reopenedScares.Values)
+            {
+                if (!Alive(saved.Cue)) continue;
+                R.Call(saved.Cue, "RefreshFiredState");
+            }
+        }
+
+        private static bool PlaysCutscene(object cue)
+        {
+            var cutsceneType = R.T(CutsceneTypeName);
+            if (cutsceneType == null)
+            {
+                if (!_cutsceneTypeMissingLogged) Plugin.Log.LogWarning("[Scares] cutscene scare type not found, leaving one time scares alone");
+                _cutsceneTypeMissingLogged = true;
+                return true;
+            }
+
+            var actions = R.Get(cue, "actions");
+            if (actions == null) return false;
+
+            foreach (var action in R.Items(actions))
+            {
+                if (action == null) continue;
+                if (cutsceneType.IsInstanceOfType(action)) return true;
+
+                var castMethod = action.GetType().GetMethod("TryCast");
+                if (castMethod == null) continue;
+                var asCutscene = castMethod.MakeGenericMethod(cutsceneType).Invoke(action, null);
+                if (asCutscene != null) return true;
+            }
+            return false;
+        }
+
+        private static void PutScaresBack()
+        {
+            if (_reopenedScares.Count == 0) return;
+
+            int putBack = 0;
+            foreach (var saved in _reopenedScares.Values)
+            {
+                if (!Alive(saved.Cue)) continue;
+                R.Set(saved.Cue, "repeatable", false);
+                R.Set(saved.Cue, "repeatCooldownDays", saved.OldCooldownDays);
+                R.Call(saved.Cue, "RefreshFiredState");
+                putBack++;
+            }
+
+            _reopenedScares.Clear();
+            Plugin.Log.LogInfo($"[Scares] one time scares are one time again ({putBack})");
+        }
+
         private static void RestoreDirector()
         {
+            PutScaresBack();
             if (_tunedDirector == IntPtr.Zero) return;
             if (Alive(_director) && R.Ptr(_director) == _tunedDirector)
                 foreach (var kv in _directorBase)

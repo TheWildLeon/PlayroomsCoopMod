@@ -69,6 +69,12 @@ internal static class Game
     public static object Stats() => Cached(ref _stats, ref _statsAt, StatServiceT);
     public static object MainMenu() => Cached(ref _menu, ref _menuAt, MainMenuT);
 
+    // keep hold of the player instead of searching the scene each time
+    private static object _player;
+    private static float _playerAt = -99;
+
+    public static object Player() => Cached(ref _player, ref _playerAt, PlayerT);
+
     public static bool MainMenuShowing()
     {
         var menu = MainMenu();
@@ -94,7 +100,9 @@ internal static class Game
             if (!Convert.ToBoolean(R.Get(skills, "IsInitialized"))) return false;
         }
         catch { }
-        return R.FindAll(R.T(PlayerT)).Count > 0;
+        // searched the whole scene for players every time, even in normal saves
+        // return R.FindAll(R.T(PlayerT)).Count > 0;
+        return Player() != null;
     }
 
     public static List<object> ShopItems()

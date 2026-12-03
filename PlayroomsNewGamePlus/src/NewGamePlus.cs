@@ -218,10 +218,16 @@ internal static class NewGamePlus
         {
             _nextActiveCheck = now + 1f;
             ActiveCycle = 0;
-            if (Game.InWorld() && !Marker.Try(() => ActiveCycle = CurrentCycle(), "read NG+ marker")) ActiveCycle = 0;
+            // asked if we were in a world twice a second here
+            // if (Game.InWorld() && !Marker.Try(() => ActiveCycle = CurrentCycle(), "read NG+ marker")) ActiveCycle = 0;
+            // Marker.Try(RefreshWorldOptions, "read NG+ options");
+            // if (Game.InWorld()) Modes();
+            bool inWorld = Game.InWorld();
+            if (inWorld && !Marker.Try(() => ActiveCycle = CurrentCycle(), "read NG+ marker")) ActiveCycle = 0;
             Marker.Try(RefreshWorldOptions, "read NG+ options");
-            if (Game.InWorld()) Modes();
+            if (inWorld) Modes();
         }
+        if (IsNgWorld) Plugin.EnsureNgHooks();
         Tokens.Tick();
 
         if (_awaitMenu && _pending != null)

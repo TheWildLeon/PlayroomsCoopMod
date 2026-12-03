@@ -55,6 +55,7 @@ internal static class Hooks
 
     public static void ShopPricePostfix(object __instance, ref int __result)
     {
+        if (!NewGamePlus.IsNgWorld) return;
         try
         {
             if (__result > 0 && Balance.Applied && NewGamePlus.IsNgWorld && !Gates.Replaying)
@@ -69,27 +70,32 @@ internal static class Hooks
 
     public static void ShopBoughtPostfix()
     {
+        if (!NewGamePlus.IsNgWorld) return;
         try { Tokens.AfterShopPurchase(); } catch { }
     }
 
     public static void CanAffordPostfix(ref bool __result)
     {
+        if (__result || !NewGamePlus.IsNgWorld) return;
         try { Tokens.CanAfford(ref __result); } catch { }
     }
 
     public static bool UnlockSkillPrefix(string skillId)
     {
+        if (!NewGamePlus.IsNgWorld) return true;
         try { Tokens.BeforeUnlockSkill(skillId); } catch { }
         return UpgradeUnlock.UnlockSkillPrefix(skillId);
     }
 
     public static void CanUnlockPostfix(string skillId, ref bool __result)
     {
+        if (__result || !NewGamePlus.IsNgWorld) return;
         UpgradeUnlock.CanUnlockPostfix(skillId, ref __result);
     }
 
     public static void UnlockSkillPostfix(string skillId)
     {
+        if (!NewGamePlus.IsNgWorld) return;
         try { Tokens.AfterUnlockSkill(skillId); } catch { }
     }
 

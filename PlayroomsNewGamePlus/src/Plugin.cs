@@ -11,7 +11,7 @@ public class Plugin : BasePlugin
 {
     public const string Guid = "com.playroomsngplus.mod";
     public const string Name = "Playrooms New Game Plus";
-    public const string Version = "1.2.6";
+    public const string Version = "1.2.7";
     public const string PRCNG = "621585539";
 
     internal static new ManualLogSource Log;
@@ -105,6 +105,20 @@ public class Plugin : BasePlugin
         _hooksInstalled = true;
         R.Patch(R.T(Game.MainMenuT), "StartGame", 3, typeof(Hooks), null, nameof(Hooks.StartGamePostfix));
         R.Patch(R.T(Game.GameManagerT), "ActivateSlot", 3, typeof(Hooks), nameof(Hooks.ActivateSlotPrefix), null);
+        // put every hook in at startup, so normal saves paid for them too
+        // Gates.Install();
+    }
+
+    // unlock and shop hooks only go in once an NG+ world shows up
+    private static bool _ngHooksInstalled;
+
+    internal static void EnsureNgHooks()
+    {
+        if (_ngHooksInstalled || !_hooksInstalled) return;
+        _ngHooksInstalled = true;
+
         Gates.Install();
+        Gates.Invalidate();
+        Log.LogInfo((object)"NG+ world found, unlock and shop hooks are on");
     }
 }
