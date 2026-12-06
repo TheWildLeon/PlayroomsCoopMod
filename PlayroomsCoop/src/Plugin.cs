@@ -12,7 +12,7 @@ namespace PlayroomsCoop
     {
         public const string Guid = "com.playroomscoop.mod";
         public const string Name = "Playrooms Co-op";
-        public const string Version = "1.2.2";
+        public const string Version = "1.3.2";
         public const string PRCNG = "621585539";
 
         internal static new ManualLogSource Log;
@@ -29,6 +29,7 @@ namespace PlayroomsCoop
         internal static ConfigEntry<bool> RepeatScaresInCoop;
         internal static ConfigEntry<bool> SyncBalls, SyncPits, SyncEntity, SyncDayTime, SyncUpgrades, SyncObjects, SharedWallet, SyncDoors, KeepDoorsOpen, SyncUnlocks, SyncBoards, SyncProps, UseHostSave;
         internal static ConfigEntry<string> PitDropStyle;
+        internal static ConfigEntry<bool> ShowHandVacEffects;
         internal static ConfigEntry<bool> ReplayBroom, SyncSusanne, ClientVents, FixStrayBalls, CoopRespawn, BetterUnstuck, ShowBroom, CheckHostSave, MainMenuButton;
         internal static ConfigEntry<float> BallCorrection;
         internal static ConfigEntry<bool> PerfLog, AutoLowerGraphics, TrimFarAway;
@@ -75,6 +76,7 @@ namespace PlayroomsCoop
             BetterUnstuck = Config.Bind("World", "BetterUnstuck", true, "Unstuck (pause menu) moves you next to the nearest player standing somewhere walkable, otherwise back to the clean room. 10 s cooldown. Works in solo too (clean room).");
             MainMenuButton = Config.Bind("Controls", "MainMenuButton", true, "Show a Co-op menu button at the bottom right of the main menu. The menu key works either way.");
             ShowBroom = Config.Bind("Players", "ShowBroom", true, "Show a broom in other players' hands while they push with it.");
+            ShowHandVacEffects = Config.Bind("Players", "ShowHandVacuumEffects", true, "Show the air lines, dust and spinning balls of other players' hand vacuums.");
             PileRadiusScale = Config.Bind("Performance", "PileRadiusScale", 0.75f, "In co-op, how far around you balls stay awake with full physics, compared with your quality setting. Lower = smoother in big piles, but far balls react a moment later. 1 = same as solo.");
             AutoLowerGraphics = Config.Bind("Performance", "AutoLowerGraphics", true, "In co-op, lower some graphics (ball shadows, portal quality, ball detail, lamp shadows) step by step while your fps stays under LowFps, and put them back when it recovers.");
             LowFps = Config.Bind("Performance", "LowFps", 40f, "Frames per second below which AutoLowerGraphics starts lowering graphics.");

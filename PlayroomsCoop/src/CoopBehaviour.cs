@@ -371,7 +371,7 @@ namespace PlayroomsCoop
                     var av = AvatarFor(peer);
                     if (peer.InWorld != s.InWorld) Plugin.Log.LogInfo($"[Avatars] {peer.Name} {(s.InWorld ? "is in the world" : "left the world (menu or loading)")}");
                     peer.InWorld = s.InWorld;
-                    if (s.InWorld) { av.SetTarget(s); av.SetBroom((s.Sweeping || s.Tool == Protocol.HeldBroom) && Plugin.ShowBroom.Value); av.SetHandVac(s.Tool == Protocol.HeldHandVac && Plugin.ShowBroom.Value); }
+                    if (s.InWorld) { av.SetTarget(s); av.SetAnim(s); av.SetBroom((s.Sweeping || s.Tool == Protocol.HeldBroom) && Plugin.ShowBroom.Value); av.SetHandVac(s.Tool == Protocol.HeldHandVac && Plugin.ShowBroom.Value); }
                     else av.SetVisible(false);
                     break;
                 }

@@ -6,7 +6,7 @@ using Object = UnityEngine.Object;
 
 namespace PlayroomsCoop
 {
-    internal class Avatar
+    internal partial class Avatar
     {
         private const float Radius = 0.283f;
         private const float HeadClearance = 0.15f;
@@ -17,6 +17,7 @@ namespace PlayroomsCoop
 
         private readonly GameObject _root;
         private readonly Transform _top, _mid, _bottom, _eyes;
+        private readonly Transform[] _feet = new Transform[2], _hands = new Transform[2];
         private readonly List<Renderer> _renderers = new List<Renderer>();
 
         private Vector3 _pos, _targetPos;
@@ -27,6 +28,7 @@ namespace PlayroomsCoop
         private Transform _broom, _broomHandle, _broomHead, _broomBristles, _gameBroom;
         private bool _gameBroomTried, _handVacOn;
         private Transform _handVac;
+        private HandVacFx _handVacFx;
         private float _nextHandVacTry;
         private bool _broomOn;
         private float _broomBlend;
@@ -52,6 +54,14 @@ namespace PlayroomsCoop
             _mid = Part(PrimitiveType.Cylinder, _root.transform, bodyMat).transform;
             _bottom = Part(PrimitiveType.Sphere, _root.transform, bodyMat).transform;
             _top.localScale = _bottom.localScale = Vector3.one * (Radius * 2f);
+
+            for (int i = 0; i < 2; i++)
+            {
+                _feet[i] = Part(PrimitiveType.Sphere, _root.transform, bodyMat).transform;
+                _feet[i].localScale = new Vector3(0.17f, 0.12f, 0.27f);
+                _hands[i] = Part(PrimitiveType.Sphere, _root.transform, bodyMat).transform;
+                _hands[i].localScale = Vector3.one * 0.13f;
+            }
 
             _eyes = new GameObject("Eyes").transform;
             _eyes.SetParent(_root.transform, false);
@@ -162,7 +172,11 @@ namespace PlayroomsCoop
             _pitch = Mathf.Lerp(_pitch, _targetPitch, k);
             _eyeH = Mathf.Lerp(_eyeH, _targetEyeH, k);
             ApplyPose(_pos, _yaw, _pitch, _eyeH);
+            Animate(_air, _sliding, _carrying, dt);
             TickBroom(dt);
+            TickToolPose(k);
+            TickFlash();
+            if (_handVacFx != null && _handVacOn && _handVac != null) _handVacFx.Tick(dt, _sucking, Quaternion.Euler(_pitch, _yaw, 0f) * Vector3.forward);
         }
 
         public void SetBroom(bool on) => _broomOn = on;
@@ -173,7 +187,7 @@ namespace PlayroomsCoop
             if (on && _handVac == null && _root != null && Time.realtimeSinceStartup >= _nextHandVacTry)
             {
                 _nextHandVacTry = Time.realtimeSinceStartup + 4.7f;
-                World.BuildGameHandVac(_root.transform, out _handVac);
+                World.BuildGameHandVac(_root.transform, out _handVac, out _handVacFx);
             }
             if (_handVac != null && _handVac.gameObject.activeSelf != on) _handVac.gameObject.SetActive(on);
         }
@@ -229,7 +243,7 @@ namespace PlayroomsCoop
             if (_root == null || (Math.Abs(c.r - Color.r) < 0.001f && Math.Abs(c.g - Color.g) < 0.001f && Math.Abs(c.b - Color.b) < 0.001f)) return;
             Color = c;
             var mat = Materials.Get(c, glow);
-            foreach (var t in new[] { _top, _mid, _bottom })
+            foreach (var t in new[] { _top, _mid, _bottom, _feet[0], _feet[1], _hands[0], _hands[1] })
             {
                 var r = t != null ? t.gameObject.GetComponent<Renderer>() : null;
                 if (r != null) r.sharedMaterial = mat;
@@ -259,6 +273,7 @@ namespace PlayroomsCoop
 
         public void Destroy()
         {
+            _handVacFx?.Dispose(); _handVacFx = null;
             if (_root != null) Object.Destroy(_root);
         }
     }

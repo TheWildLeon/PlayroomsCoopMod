@@ -70,7 +70,7 @@ namespace PlayroomsCoop
             }
         }
 
-        private static bool CopyModel(object visual, Transform parent, Vector3 holdPos, Quaternion holdRot, string name, out Transform root, out int parts)
+        private static bool CopyModel(object visual, Transform parent, Vector3 holdPos, Quaternion holdRot, string name, out Transform root, out int parts, Transform skip = null)
         {
             root = null; parts = 0;
             var vis = ((GameObject)visual).transform;
@@ -82,6 +82,7 @@ namespace PlayroomsCoop
             {
                 object mesh = null;
                 var rgo = ((Component)r).gameObject;
+                if (Hidden(rgo.transform, vis, skip)) continue;
                 var skinned = TryCast(r, smrT);
                 if (skinned != null) mesh = R.Get(skinned, "sharedMesh");
                 else if (TryCast(r, mrT) != null) { var mf = Generic(rgo, "GetComponent", mfT); if (mf != null) mesh = R.Get(mf, "sharedMesh"); }
@@ -105,6 +106,14 @@ namespace PlayroomsCoop
             holder.localScale = Vector3.one;
             root = holder;
             return true;
+        }
+
+        // switched-off parts (an upgrade not bought yet) and the parts under skip are not copied
+        private static bool Hidden(Transform t, Transform top, Transform skip)
+        {
+            for (; t != null && t != top; t = t.parent)
+                if (t == skip || !t.gameObject.activeSelf) return true;
+            return false;
         }
 
         private static object TryCast(object o, Type t)

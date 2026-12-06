@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 using Il2CppInterop.Runtime.InteropTypes;
 
@@ -37,11 +38,47 @@ namespace PlayroomsCoop
             return m;
         }
 
-        public static object Get(object o, string name)
+        public static object Get(object o, string name) => o == null ? null : Getter(o.GetType(), name)(o);
+
+        // Compiled once per member: PropertyInfo.GetValue was the biggest cost with hundreds of balls.
+        private static readonly Dictionary<(Type, string), Func<object, object>> _getters = new Dictionary<(Type, string), Func<object, object>>();
+        private static readonly Dictionary<(Type, string), Action<object, object>> _setters = new Dictionary<(Type, string), Action<object, object>>();
+
+        private static bool IsStatic(MemberInfo m) => m is PropertyInfo p ? (p.GetMethod ?? p.SetMethod).IsStatic : ((FieldInfo)m).IsStatic;
+
+        private static Func<object, object> Getter(Type t, string name)
         {
-            if (o == null) return null;
-            var m = Member(o.GetType(), name) ?? throw new MissingMemberException(o.GetType().Name, name);
-            return m is PropertyInfo p ? p.GetValue(o) : ((FieldInfo)m).GetValue(o);
+            if (_getters.TryGetValue((t, name), out var g)) return g;
+            var m = Member(t, name) ?? throw new MissingMemberException(t.Name, name);
+            try
+            {
+                var o = Expression.Parameter(typeof(object));
+                var inst = IsStatic(m) ? null : Expression.Convert(o, m.DeclaringType);
+                Expression body = m is PropertyInfo pi ? Expression.Property(inst, pi) : Expression.Field(inst, (FieldInfo)m);
+                g = Expression.Lambda<Func<object, object>>(Expression.Convert(body, typeof(object)), o).Compile();
+            }
+            catch { g = m is PropertyInfo p ? (Func<object, object>)p.GetValue : ((FieldInfo)m).GetValue; }
+            _getters[(t, name)] = g;
+            return g;
+        }
+
+        private static Action<object, object> Setter(Type t, string name, out Type valueType)
+        {
+            var m = Member(t, name) ?? throw new MissingMemberException(t.Name, name);
+            valueType = m is PropertyInfo pi ? pi.PropertyType : ((FieldInfo)m).FieldType;
+            if (_setters.TryGetValue((t, name), out var s)) return s;
+            if (m is PropertyInfo ro && ro.SetMethod == null) throw new MissingMemberException(t.Name, name + " (read-only)");
+            try
+            {
+                var o = Expression.Parameter(typeof(object));
+                var v = Expression.Parameter(typeof(object));
+                var inst = IsStatic(m) ? null : Expression.Convert(o, m.DeclaringType);
+                var target = m is PropertyInfo p ? Expression.Property(inst, p) : Expression.Field(inst, (FieldInfo)m);
+                s = Expression.Lambda<Action<object, object>>(Expression.Assign(target, Expression.Convert(v, valueType)), o, v).Compile();
+            }
+            catch { s = m is PropertyInfo p2 ? (Action<object, object>)p2.SetValue : ((FieldInfo)m).SetValue; }
+            _setters[(t, name)] = s;
+            return s;
         }
 
         public static T Get<T>(object o, string name)
@@ -67,13 +104,8 @@ namespace PlayroomsCoop
 
         public static void Set(object o, string name, object value)
         {
-            var m = Member(o.GetType(), name) ?? throw new MissingMemberException(o.GetType().Name, name);
-            if (m is PropertyInfo p)
-            {
-                if (p.SetMethod == null) throw new MissingMemberException(o.GetType().Name, name + " (read-only)");
-                p.SetValue(o, Coerce(value, p.PropertyType));
-            }
-            else ((FieldInfo)m).SetValue(o, Coerce(value, ((FieldInfo)m).FieldType));
+            var set = Setter(o.GetType(), name, out var type);
+            set(o, Coerce(value, type));
         }
 
         public static bool Has(object o, string name) => o != null && Member(o.GetType(), name) != null;
@@ -90,7 +122,39 @@ namespace PlayroomsCoop
         {
             if (o == null) throw new ArgumentNullException(nameof(o), "Call " + name);
             var mi = Pick(o.GetType(), name, args, Inst) ?? throw new MissingMethodException(o.GetType().Name, name);
-            return mi.Invoke(o, Coerce(mi, args));
+            return Invoker(mi)(o, Coerce(mi, args));
+        }
+
+        // Compiled once per method, like the getters. Methods with ref or out parameters keep MethodInfo.Invoke, which writes them back.
+        private static readonly Dictionary<MethodInfo, Func<object, object[], object>> _invokers = new Dictionary<MethodInfo, Func<object, object[], object>>();
+
+        private static Func<object, object[], object> Invoker(MethodInfo mi)
+        {
+            if (_invokers.TryGetValue(mi, out var f)) return f;
+            var ps = Params(mi);
+            try
+            {
+                if (mi.IsStatic || ps.Any(p => p.IsByRef) || mi.ContainsGenericParameters) throw new NotSupportedException();
+                var o = Expression.Parameter(typeof(object));
+                var a = Expression.Parameter(typeof(object[]));
+                var args = ps.Select((p, i) => (Expression)Expression.Convert(Expression.ArrayIndex(a, Expression.Constant(i)), p)).ToArray();
+                Expression call = Expression.Call(Expression.Convert(o, mi.DeclaringType), mi, args);
+                call = mi.ReturnType == typeof(void) ? Expression.Block(call, Expression.Constant(null)) : (Expression)Expression.Convert(call, typeof(object));
+                f = Expression.Lambda<Func<object, object[], object>>(call, o, a).Compile();
+            }
+            catch { f = mi.Invoke; }
+            _invokers[mi] = f;
+            return f;
+        }
+
+        private static readonly Dictionary<MethodInfo, Type[]> _params = new Dictionary<MethodInfo, Type[]>();
+
+        private static Type[] Params(MethodInfo mi)
+        {
+            if (_params.TryGetValue(mi, out var ps)) return ps;
+            ps = mi.GetParameters().Select(p => p.ParameterType).ToArray();
+            _params[mi] = ps;
+            return ps;
         }
 
         public static object CallStatic(Type t, string name, params object[] args)
@@ -132,16 +196,19 @@ namespace PlayroomsCoop
 
         private static object[] Coerce(MethodInfo mi, object[] args)
         {
-            var ps = mi.GetParameters();
             if (args == null || args.Length == 0) return args;
-            var outArgs = (object[])args.Clone();
+            var ps = Params(mi);
+            object[] outArgs = null;
             for (int i = 0; i < ps.Length; i++)
             {
-                var pt = ps[i].ParameterType;
+                var pt = ps[i];
                 if (pt.IsByRef) pt = pt.GetElementType();
-                outArgs[i] = Coerce(outArgs[i], pt);
+                var v = Coerce(args[i], pt);
+                if (ReferenceEquals(v, args[i]) && outArgs == null) continue;
+                outArgs ??= (object[])args.Clone();
+                outArgs[i] = v;
             }
-            return outArgs;
+            return outArgs ?? args;
         }
 
         public static int Count(object coll)

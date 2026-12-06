@@ -112,15 +112,19 @@ namespace PlayroomsCoop
                 }
             }
 
+            bool air = false;
             if (!detached)
             {
                 float measured = 1.6f;
                 if (Physics.Raycast(pos, Vector3.down, out RaycastHit hit, 3f, ~0, QueryTriggerInteraction.Ignore))
                     measured = hit.distance;
+                else air = true;
+                if (_local.StandHeight > 0f && measured > _local.StandHeight + 0.2f) air = true;
                 _eyeH = Mathf.Lerp(_eyeH, Mathf.Clamp(measured, 0.45f, 2.4f), 1f - Mathf.Exp(-dt * 10f));
             }
 
             _local.SetImmediate(pos, yaw, pitch, _eyeH);
+            _local.Animate(air, _lastPose.Sliding, _lastPose.Carrying, dt);
             World.LocalHead = pos;
 
             int rate = Mathf.Clamp(Plugin.SendRate.Value, 10, 60);
@@ -128,6 +132,8 @@ namespace PlayroomsCoop
             {
                 _nextSend = now + 1f / rate;
                 _lastPose = new PoseState { Seq = ++_seq, X = pos.x, Y = pos.y, Z = pos.z, Yaw = yaw, Pitch = pitch, EyeHeight = _eyeH, InWorld = true, Sweeping = World.LocalSweeping(now), Tool = World.LocalTool(now) };
+                _lastPose.Air = air;
+                World.CapturePlayerAnim(now, t.position, ref _lastPose);
                 Protocol.SendState(_lastPose);
             }
         }

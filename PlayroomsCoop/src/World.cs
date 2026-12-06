@@ -86,6 +86,7 @@ namespace PlayroomsCoop
             Doors = new Feature("Doors", Plugin.SyncDoors.Value);
             Scares = new Feature("Scares", true);
             BroomInit();
+            FlightsInit();
             SusanneInit();
             StrayInit();
             RespawnInit();
@@ -106,7 +107,7 @@ namespace PlayroomsCoop
             _pitSeen.Clear(); _pitRemote.Clear(); _outPitAdds.Clear(); _pitTarget.Clear(); _pitPending.Clear();
             _doorLast.Clear(); _doorIgnoreUntil.Clear(); _doorCloseWait.Clear(); _dayLastPhase = -1;
             _moving.Clear(); _recentTaken.Clear(); _outMoved.Clear(); _outLive.Clear(); _recentPuppet.Clear(); _mutedLive.Clear(); _settleCool.Clear();
-            _restQueue.Clear(); BroomReset(); SusanneReset(); RespawnReset();
+            _restQueue.Clear(); BroomReset(); SusanneReset(); RespawnReset(); FlightsReset();
             foreach (var v in _disabledVents) { try { if (Alive(v)) ((Behaviour)v).enabled = true; } catch { } }
             _disabledVents.Clear(); _ventIntakes.Clear();
             foreach (var pp in _puppets.Values) ReleasePuppet(pp);
@@ -151,6 +152,7 @@ namespace PlayroomsCoop
         {
             if (!_hooksInstalled && now - _lastHookAttempt > 3f) { _lastHookAttempt = now; InstallHooks(); }
             if (!_connected && now - _lastWorldRefresh > 5f) T("find world", () => RefreshWorld(now));
+            T("extra levels", () => ExtraLevels.Tick(now));
             T("stray balls", () => Strays.Try(() => StrayTick(now), "stray balls"));
             if (!_connected) return;
 
@@ -176,6 +178,7 @@ namespace PlayroomsCoop
             if (Plugin.ShowBroom.Value) T("broom model", () => Broom.Try(() => CaptureBroomHold(now), "broom model"));
             if (Plugin.ShowBroom.Value) T("hand vacuum model", () => Broom.Try(() => CaptureHandVacHold(now), "hand vacuum model"));
             T("ball corrections", () => Balls.Try(() => ApplyRests(now, 120), "apply ball rests"));
+            T("ball flights", () => Flights.Try(() => FlightTick(now), "ball flights"));
             T("sending", () => { FlushOutgoing(); FlushSweeps(); FlushVentFeed(); });
 
             if (_isHost) T("entity (host)", () => { HostEntity(now); HostClock(now); });
@@ -207,6 +210,10 @@ namespace PlayroomsCoop
             R.Patch(R.T("TwoPixels.Enemy.EnemyService"), "StandDownForNight", 0, typeof(Hooks), null, nameof(Hooks.StandDownPostfix));
             R.Patch(R.T("TwoPixels.Enemy.EnemyService"), "ResumeNight", 0, typeof(Hooks), null, nameof(Hooks.ResumeNightPostfix));
             R.Patch(R.T("TwoPixels.Enemy.EnemyService"), "BeginSpawnRetry", 0, typeof(Hooks), null, nameof(Hooks.SpawnRetryPostfix));
+            FlightHooks();
+            WaterHooks();
+            R.Patch(R.T("TwoPixels.Player.HandVacuumAirLines"), "Tick", 6, typeof(Hooks), nameof(Hooks.HandVacAirPrefix), null);
+            ExtraLevels.Hooks();
             UnstuckHooks();
             HelpMenuHooks();
             Shared.Hooks();
@@ -482,6 +489,12 @@ namespace PlayroomsCoop
                 case Msg.DevicesHome:
                     OnDevicesHome();
                     break;
+                case Msg.WaterFx:
+                    Water.Try(() => OnWaterMessage(buf, len), "water");
+                    break;
+                case Msg.BallFlights:
+                    Flights.Try(() => OnFlightMessage(buf, len), "ball flights");
+                    break;
                 case Msg.PitAdd:
                 {
                     if (!Pits.Enabled || !_isHost) return;
@@ -564,6 +577,20 @@ namespace PlayroomsCoop
         public static void HubDoorPostfix() => World.OnHubDoorChange(false);
         public static bool DoorClosePrefix() => World.OnDoorRequestClose();
         public static void ClaimOpenPairPrefix(object __instance) => World.OnClaimOpenPair(__instance);
+        public static void FlightToCameraPostfix(Vector3 start, Color color, Vector3 scale, float duration) => World.OnFlight(0, start, start, color, scale, duration, 0f, 0f, 0f);
+        public static void FlightToTargetPostfix(Vector3 start, Transform target, Color color, Vector3 scale, float duration) { if (target != null) World.OnFlight(1, start, target.position, color, scale, duration, 0f, 0f, 0f); }
+        public static void FlightIntakePostfix(Vector3 start, Vector3 intake, Color color, Vector3 scale, float duration, float risePower, float shrinkStart) => World.OnFlight(2, start, intake, color, scale, duration, risePower, shrinkStart, 0f);
+        public static void FlightFromViewPostfix(Vector3 end, Color color, Vector3 scale, float delay, float duration) => World.OnFlight(3, end, end, color, scale, duration, 0f, 0f, delay);
+        public static void FlightArcPostfix(Vector3 start, Vector3 end, Color color, Vector3 scale, float duration, float arcHeight) => World.OnFlight(4, start, end, color, scale, duration, arcHeight, 0f, 0f);
+        public static void FlightDropPostfix(Vector3 start, Vector3 end, Color color, Vector3 scale, float duration, float scaleUpPortion) => World.OnFlight(5, start, end, color, scale, duration, scaleUpPortion, 0f, 0f);
+        // the local vacuum's look, reused for other players' vacuums
+        public static void HandVacAirPrefix(float upgrade, bool dark) { if (!HandVacFx.Ticking) { HandVacFx.Upgrade = upgrade; HandVacFx.Dark = dark; } }
+        public static void WaterSplashPostfix(Vector3 splashPoint, float strength) => World.OnLocalWater(0, splashPoint, strength);
+        public static void WadePrefix(object __instance, out float __state) => __state = World.WadeTime(__instance);
+        public static void WadePostfix(object __instance, Vector3 position, float __state) { if (World.WadeTime(__instance) != __state) World.OnLocalWater(1, position, 1f); }
+        public static void SkillSavePrefix() { try { ExtraLevels.BeforeSave(); } catch (Exception e) { Plugin.Log.LogError("[Extra levels] before save: " + e); } }
+        public static void SkillSavePostfix() { try { ExtraLevels.AfterSave(); } catch (Exception e) { Plugin.Log.LogError("[Extra levels] after save: " + e); } }
+        public static void SkillLoadPostfix() => ExtraLevels.OnLoaded();
         public static bool EquipToolPrefix() => Upgrades.OnEquipPurchasedTool();
         public static bool RobotSayPrefix(object __instance, ref bool __result) => Shared.OnSayPrefix(__instance, ref __result);
         public static void RobotSayPostfix(object __instance, object clip, bool interrupt, bool subtitle, bool __result) => Shared.OnSaid(__instance, clip, interrupt, subtitle, __result);

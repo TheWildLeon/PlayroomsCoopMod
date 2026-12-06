@@ -68,13 +68,33 @@ namespace PlayroomsCoop
             finally { UnityEngine.Object.Destroy(probe.gameObject); UnityEngine.Object.Destroy(pivot.gameObject); }
         }
 
-        internal static bool BuildGameHandVac(Transform parent, out Transform root)
+        internal static bool BuildGameHandVac(Transform parent, out Transform root, out HandVacFx fx)
         {
-            root = null;
-            if (!_handVacHoldKnown || !Alive(_handVacVisual)) return false;
-            if (!CopyModel(_handVacVisual, parent, _handVacHoldPos, _handVacHoldRot, "PlayroomsCoop_GameHandVac", out root, out int parts)) return false;
-            Plugin.Log.LogInfo($"[Tools] showing the hand vacuum on the other player ({parts} parts)");
+            root = null; fx = null;
+            var vac = FindHandVac(Time.realtimeSinceStartup);
+            var data = vac != null ? R.Get(vac, "HandVacuumBehaviourData") : null;
+            // works before this player ever held one: the model is there, just switched off
+            var vis = _handVacHoldKnown && Alive(_handVacVisual) ? ((GameObject)_handVacVisual).transform : data != null ? R.Get(data, "ToolVisualTransform") as Transform : null;
+            if (vis == null) return false;
+            var hold = _handVacHoldKnown ? _handVacHoldPos : new Vector3(0.22f, -0.32f, 0.45f);
+            var cyclone = data != null ? R.Get(data, "CycloneRoot") as Transform : null;
+            var nozzle = data != null ? R.Get(data, "Nozzle") as Transform : null;
+            if (!CopyModel(vis.gameObject, parent, hold, _handVacHoldKnown ? _handVacHoldRot : Quaternion.identity, "PlayroomsCoop_GameHandVac", out root, out int parts, cyclone)) return false;
+            if (cyclone != null && nozzle != null && Plugin.ShowHandVacEffects.Value)
+                fx = HandVacFx.Create(vac, root, Marker(root, vis, cyclone), Marker(root, vis, nozzle));
+            Plugin.Log.LogInfo($"[Tools] showing the hand vacuum on the other player ({parts} parts{(fx != null ? ", with its effects" : "")})");
             return true;
+        }
+
+        // an empty point in the copy where the original has one
+        private static Transform Marker(Transform copy, Transform vis, Transform original)
+        {
+            var m = new GameObject(original.name).transform;
+            m.SetParent(copy, false);
+            var inv = Quaternion.Inverse(vis.rotation);
+            m.localPosition = inv * (original.position - vis.position);
+            m.localRotation = inv * original.rotation;
+            return m;
         }
     }
 }
