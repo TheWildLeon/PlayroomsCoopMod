@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Buffers.Binary;
 using System.Text;
+using UnityEngine;
 
 namespace PlayroomsCoop
 {
@@ -65,6 +66,8 @@ namespace PlayroomsCoop
         ModCounterResult = 56,
         DevicesHome = 57,
         PitAdd = 58,
+        BallFlights = 59,
+        WaterFx = 60,
     }
 
     internal struct PoseState
@@ -76,6 +79,9 @@ namespace PlayroomsCoop
         public bool InWorld;
         public bool Sweeping;
         public byte Tool;
+        public bool Air, Sliding, Sucking, Carrying, HasToolPose, FlashOn;
+        public Vector3 ToolPos;
+        public Quaternion ToolRot;
     }
 
     internal sealed class Writer
@@ -146,7 +152,7 @@ namespace PlayroomsCoop
     {
         public const uint Magic = 0x31435250;
         public const byte HeldBroom = 1, HeldHandVac = 2;
-        public const byte Version = 42;
+        public const byte Version = 44;
         public const int HeaderSize = 6;
         public const int MaxPacket = 1 << 20;
 
@@ -193,6 +199,12 @@ namespace PlayroomsCoop
             var w = W.Begin(Msg.State);
             w.U32(s.Seq); w.F32(s.X); w.F32(s.Y); w.F32(s.Z); w.F32(s.Yaw); w.F32(s.Pitch); w.F32(s.EyeHeight);
             w.U8((byte)((s.InWorld ? 1 : 0) | (s.Sweeping ? 2 : 0) | (s.Tool == HeldBroom ? 4 : 0) | (s.Tool == HeldHandVac ? 8 : 0)));
+            w.U8((byte)((s.Air ? 1 : 0) | (s.Sliding ? 2 : 0) | (s.Sucking ? 4 : 0) | (s.Carrying ? 8 : 0) | (s.HasToolPose ? 16 : 0) | (s.FlashOn ? 32 : 0)));
+            if (s.HasToolPose)
+            {
+                w.F32(s.ToolPos.x); w.F32(s.ToolPos.y); w.F32(s.ToolPos.z);
+                w.F32(s.ToolRot.x); w.F32(s.ToolRot.y); w.F32(s.ToolRot.z); w.F32(s.ToolRot.w);
+            }
             w.SendAll(s.Seq % 10 == 0 ? SteamNet.SendReliable : SteamNet.SendUnreliable);
         }
 
@@ -202,6 +214,13 @@ namespace PlayroomsCoop
             s = new PoseState { Seq = r.U32(), X = r.F32(), Y = r.F32(), Z = r.F32(), Yaw = r.F32(), Pitch = r.F32(), EyeHeight = r.F32() };
             int flags = r.Remaining > 0 ? r.U8() : 0;
             s.InWorld = (flags & 1) != 0; s.Sweeping = (flags & 2) != 0; s.Tool = (flags & 8) != 0 ? HeldHandVac : (flags & 4) != 0 ? HeldBroom : (byte)0;
+            int anim = r.Remaining > 0 ? r.U8() : 0;
+            s.Air = (anim & 1) != 0; s.Sliding = (anim & 2) != 0; s.Sucking = (anim & 4) != 0; s.Carrying = (anim & 8) != 0; s.HasToolPose = (anim & 16) != 0; s.FlashOn = (anim & 32) != 0;
+            if (s.HasToolPose)
+            {
+                s.ToolPos = new Vector3(r.F32(), r.F32(), r.F32());
+                s.ToolRot = new Quaternion(r.F32(), r.F32(), r.F32(), r.F32());
+            }
             return !(float.IsNaN(s.X) || float.IsNaN(s.Y) || float.IsNaN(s.Z) || float.IsInfinity(s.X));
         }
     }

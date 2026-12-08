@@ -168,6 +168,8 @@ namespace PlayroomsCoop
             return list;
         }
 
+        internal static void OnLevelRestored(string id, int level) => _lastLevels[id] = level;
+
         private static string Pretty(string id)
         {
             if (string.IsNullOrEmpty(id)) return "an upgrade";

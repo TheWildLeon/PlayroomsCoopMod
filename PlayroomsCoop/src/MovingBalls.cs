@@ -41,7 +41,8 @@ namespace PlayroomsCoop
                         if (_moving.ContainsKey(p) || _puppets.ContainsKey(p)) continue;
                         if (_recentPuppet.TryGetValue(p, out float pt) && now - pt < 3f) continue;
                         if (_settleCool.TryGetValue(p, out float sc) && now - sc < 1.5f && Speed2(ball) < 0.01f) continue;
-                        if (quiet ? _quietCount >= MaxQuiet : _moving.Count - _quietCount >= MaxMoving) { CapHit(now); continue; }
+                        if (!quiet && _moving.Count - _quietCount >= MaxMoving) { CapHit(now); quiet = true; }
+                        if (quiet && _quietCount >= MaxQuiet) continue;
                         var room = R.Get(spot, "_room");
                         if (room == null) continue;
                         int idx = IndexOf(room, spot);
@@ -72,7 +73,7 @@ namespace PlayroomsCoop
                     continue;
                 }
                 var pos = ((Component)m.Ball).transform.position;
-                if (!m.Quiet && now - m.Since > MaxLiveTime) { _moving.Remove(p); _settleCool[p] = now; _outMoved.Add((m.Room, m.Idx, pos)); QueueStrayCheck(m.Spot); continue; }
+                if (!m.Quiet && now - m.Since > MaxLiveTime) { m.Quiet = true; _quietCount++; }
                 if (!m.Quiet && Dist(pos, m.LastSent) > 0.01f) { _outLive.Add((m.Room, m.Idx, pos)); m.LastSent = pos; }
 
                 float speed2 = 0f;
@@ -86,7 +87,8 @@ namespace PlayroomsCoop
                     m.Anchor = pos; m.AnchorAt = now;
                 }
                 bool far = me2 != null && HDist(pos, me2.Value) > 10f;
-                if (drifting || far) { _moving.Remove(p); _settleCool[p] = now; _outMoved.Add((m.Room, m.Idx, pos)); QueueStrayCheck(m.Spot); continue; }
+                if (far && !m.Quiet && !drifting) { m.Quiet = true; _quietCount++; continue; }
+                if (drifting || now - m.Since > MaxLiveTime * 3f) { _moving.Remove(p); _settleCool[p] = now; _outMoved.Add((m.Room, m.Idx, pos)); QueueStrayCheck(m.Spot); continue; }
                 if (!activeNow || speed2 < 0.0025f)
                 {
                     if (m.StillSince == 0f) m.StillSince = now;
@@ -120,11 +122,13 @@ namespace PlayroomsCoop
             }
         }
 
+        // more room than avatars get: a late packet would make the ball stop and jump
+        private const float BallInterpDelay = 0.16f;
         private const int ScanBudget = 400;
         private static int _scanCursor;
         private const int MaxMoving = 200, MaxQuiet = 5000, MaxGlides = 150;
         private const float GlideTime = 0.4f, MaxLiveTime = 10.45f, MaxPuppetTime = 12.3f, MuteTime = 6.15f;
-        private const int PuppetDrawBudget = 60, LiveBatch = 58;
+        private const int PuppetDrawBudget = 160, LiveBatch = 58;
         private static int _puppetCursor;
         private static long _puppetFrame;
 
@@ -147,7 +151,7 @@ namespace PlayroomsCoop
             if (_puppets.ContainsKey(p) || _moving.ContainsKey(p)) return false;
             var pp = MakePuppet(spot, from);
             if (pp == null) return false;
-            float rt = now - InterpDelay;
+            float rt = now - BallInterpDelay;
             pp.Samples.Add((rt, from));
             pp.Samples.Add((rt + GlideTime * 0.5f, Vector3.Lerp(from, to, 0.8f)));
             pp.Samples.Add((rt + GlideTime, to));
@@ -201,7 +205,7 @@ namespace PlayroomsCoop
         {
             if (now - _lastCapLog < 10f) return;
             _lastCapLog = now;
-            Plugin.Log.LogInfo($"[Balls] moving ball limit reached ({MaxMoving})");
+            Plugin.Log.LogInfo($"[Balls] over {MaxMoving} moving balls: the rest only send where they stop");
         }
 
         private static bool OtherCloserH(Vector3 at, float myDist)
@@ -267,12 +271,11 @@ namespace PlayroomsCoop
         }
 
         private static readonly List<IntPtr> _puppetKeys = new List<IntPtr>();
-        private static System.Reflection.MethodInfo _invalidateDraw;
 
         private static void TickPuppets(float now, float dt)
         {
             if (_puppets.Count == 0) return;
-            float renderT = now - InterpDelay;
+            float renderT = now - BallInterpDelay;
             _puppetKeys.Clear();
             _puppetKeys.AddRange(_puppets.Keys);
             int count = _puppetKeys.Count, drawn = 0;
@@ -351,12 +354,7 @@ namespace PlayroomsCoop
 
         private static void InvalidateDraw(object ball)
         {
-            try
-            {
-                if (_invalidateDraw == null || _invalidateDraw.DeclaringType == null || !_invalidateDraw.DeclaringType.IsInstanceOfType(ball))
-                    _invalidateDraw = ball.GetType().GetMethod("InvalidateDrawMatrix", Type.EmptyTypes);
-                _invalidateDraw?.Invoke(ball, null);
-            }
+            try { R.Call(ball, "InvalidateDrawMatrix"); }
             catch { }
         }
 
