@@ -9,6 +9,7 @@ namespace PlayroomsCoop
         private const string HelperT = "TwoPixels.Utilities.TwoPixelsEasyAutoSaveHelper";
         private const string MarkerExt = ".coopmarker";
         private const string BackupExt = ".coopbackup";
+        private const string LastEventExt = ".cooplastevent";
         private const int ChunkSize = 100 * 1024;
         private const int MaxSave = 32 * 1024 * 1024;
 
@@ -419,6 +420,8 @@ namespace PlayroomsCoop
                 Plugin.Log.LogInfo($"[HostSave] your own save is backed up; loading the host's world in slot {slot}");
                 CoopBehaviour.Notify("Loading the host's world (your own save is safe)");
 
+                PauseLastEvent(path, slot);
+
                 object canvas = null;
                 foreach (var c in R.FindAll(R.T("TwoPixels.UserInterfaces.MainMenuCanvas"))) { canvas = c; break; }
                 try { R.Call(canvas, "StartGame", slot, false, null); }
@@ -429,6 +432,56 @@ namespace PlayroomsCoop
                 Plugin.Log.LogError("[HostSave] couldn't load the host's save: " + ((e as System.Reflection.TargetInvocationException)?.InnerException ?? e).Message);
                 CoopBehaviour.Notify("Couldn't load the host's world. Your own save is untouched.");
                 RestoreAll();
+            }
+        }
+
+        // the game reopens the event run you were last in when you continue a slot, so park that until your save is back
+        private static string LastEventKey(int slot)
+        {
+            var gameManagerType = R.T("TwoPixels.BackroomCleaner.GameManager");
+            string prefix = Convert.ToString(R.GetStatic(gameManagerType, "LAST_EVENT_KEY_PREFIX"));
+            return prefix + slot;
+        }
+
+        private static void PauseLastEvent(string path, int slot)
+        {
+            try
+            {
+                var prefs = R.T("UnityEngine.PlayerPrefs");
+                string key = LastEventKey(slot);
+                string lastEvent = Convert.ToString(R.CallStatic(prefs, "GetString", key, ""));
+                if (string.IsNullOrEmpty(lastEvent)) return;
+
+                string note = path + LastEventExt;
+                if (!File.Exists(note)) File.WriteAllText(note, key + "\n" + lastEvent);
+
+                R.CallStatic(prefs, "DeleteKey", key);
+                R.CallStatic(prefs, "Save");
+                Plugin.Log.LogInfo($"[HostSave] slot {slot} was set to reopen an event run; paused that so the host's world loads");
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning("[HostSave] couldn't pause the event run reopen: " + ((e as System.Reflection.TargetInvocationException)?.InnerException ?? e).Message);
+            }
+        }
+
+        private static void PutBackLastEvents(string root)
+        {
+            var prefs = R.T("UnityEngine.PlayerPrefs");
+            foreach (var note in Directory.GetFiles(root, "*" + LastEventExt, SearchOption.AllDirectories))
+            {
+                try
+                {
+                    string[] lines = File.ReadAllLines(note);
+                    if (lines.Length >= 2) R.CallStatic(prefs, "SetString", lines[0], lines[1]);
+                    R.CallStatic(prefs, "Save");
+                    File.Delete(note);
+                    Plugin.Log.LogInfo("[HostSave] your own event run reopens on continue again");
+                }
+                catch (Exception e)
+                {
+                    Plugin.Log.LogError($"[HostSave] couldn't put back the event run reopen from {note}: {((e as System.Reflection.TargetInvocationException)?.InnerException ?? e).Message}");
+                }
             }
         }
 
@@ -472,6 +525,8 @@ namespace PlayroomsCoop
                     }
                     catch (Exception e) { Plugin.Log.LogError($"[HostSave] couldn't restore {marker}: {e.Message} (your save is in the .coopbackup file next to it)"); }
                 }
+
+                PutBackLastEvents(root);
             }
             catch (Exception e) { Plugin.Log.LogWarning("[HostSave] restore check failed: " + e.Message); }
         }

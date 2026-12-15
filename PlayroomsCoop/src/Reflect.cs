@@ -124,12 +124,25 @@ namespace PlayroomsCoop
 
         public static bool Has(object o, string name) => o != null && Member(o.GetType(), name) != null;
 
+        // before 1.3.1, a null for an enum or number blew up in the fast calls (guest couldn't load the host's save)
+        // private static object Coerce(object v, Type target)
+        // {
+        //     if (v == null || target.IsInstanceOfType(v)) return v;
         private static object Coerce(object v, Type target)
         {
-            if (v == null || target.IsInstanceOfType(v)) return v;
+            if (v == null) return EmptyValueFor(target);
+            if (target.IsInstanceOfType(v)) return v;
             if (target.IsEnum) return Enum.ToObject(target, v);
             if (v is IConvertible && typeof(IConvertible).IsAssignableFrom(target)) return Convert.ChangeType(v, target);
             return v;
+        }
+
+        // null for a plain value (enum, number, struct) means its default, same as Invoke always did
+        private static object EmptyValueFor(Type target)
+        {
+            if (!target.IsValueType) return null;
+            if (Nullable.GetUnderlyingType(target) != null) return null;
+            return Activator.CreateInstance(target);
         }
 
         public static object Call(object o, string name, params object[] args)
