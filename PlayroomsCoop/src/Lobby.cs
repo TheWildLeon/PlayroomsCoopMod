@@ -163,17 +163,110 @@ namespace PlayroomsCoop
         private const int FriendsPerPage = 8;
         private int _friendPage;
 
+        // only the beacons said who was hosting, before steam status
+        // private (bool hosting, bool open) FriendState(ulong id)
+        // {
+        //     if (_beacons.TryGetValue(id, out var b) && Now - b.time < 5f) return (true, b.open);
+        //     return (false, false);
+        // }
+        [HideFromIl2Cpp]
         private (bool hosting, bool open) FriendState(ulong id)
         {
+            if (_friendStatus.TryGetValue(id, out var status) && status.HasMod) return (status.Hosting, status.Open);
             if (_beacons.TryGetValue(id, out var b) && Now - b.time < 5f) return (true, b.open);
             return (false, false);
         }
 
+        // only the pings said who has the mod, before steam status
+        // [HideFromIl2Cpp]
+        // private int ModState(ulong id)
+        // {
+        //     if (_modSeen.TryGetValue(id, out var m) && Now - m.time < 25f) return m.version == Protocol.Version ? 0 : 1;
+        //     return Now - _steamReadyAt < 20f ? 3 : 2;
+        // }
         [HideFromIl2Cpp]
         private int ModState(ulong id)
         {
+            if (_friendStatus.TryGetValue(id, out var status) && status.HasMod) return status.ProtocolVersion == Protocol.Version ? 0 : 1;
             if (_modSeen.TryGetValue(id, out var m) && Now - m.time < 25f) return m.version == Protocol.Version ? 0 : 1;
             return Now - _steamReadyAt < 20f ? 3 : 2;
+        }
+
+        // reading every friend's steam status
+        [HideFromIl2Cpp]
+        private void ReadFriendStatuses()
+        {
+            foreach (var friend in _friends)
+            {
+                var status = Presence.Read(friend.Id);
+                _friendStatus.TryGetValue(friend.Id, out var before);
+                _friendStatus[friend.Id] = status;
+
+                if (!status.HasMod) continue;
+                if (before.HasMod && before.ModVersion == status.ModVersion && before.ProtocolVersion == status.ProtocolVersion) continue;
+
+                string name = SteamNet.Plain(friend.Name);
+                if (status.ProtocolVersion == Protocol.Version) Plugin.Log.LogInfo($"[Net] {name} has co-op {status.ModVersion}");
+                else Plugin.Log.LogInfo($"[Net] {name} has co-op {status.ModVersion}, a different version (protocol {status.ProtocolVersion}, ours is {Protocol.Version})");
+            }
+        }
+
+        // friends on older versions, they ping instead
+        [HideFromIl2Cpp]
+        private bool IsOnOldVersion(ulong id)
+        {
+            if (_friendStatus.TryGetValue(id, out var status) && status.HasMod) return false;
+            if (!_modSeen.TryGetValue(id, out var seen)) return false;
+            return Now - seen.time < 25f && seen.version == Protocol.Version;
+        }
+
+        [HideFromIl2Cpp]
+        private void AnswerHello(ulong from)
+        {
+            if (Presence.Failed) return;
+            if (_friendStatus.TryGetValue(from, out var status) && status.HasMod) return;
+
+            float now = Now;
+            if (_helloAnswered.TryGetValue(from, out float last) && now - last < HelloAnswerGap) return;
+            _helloAnswered[from] = now;
+            Protocol.SendSimple(from, Msg.ModHello, SteamNet.SendUnreliable);
+        }
+
+        // beacons, only older versions need them now
+        [HideFromIl2Cpp]
+        private void SendBeaconsToOldVersions()
+        {
+            bool open = Net.Peers.Count < Net.MaxPlayers - 1;
+            foreach (var f in _friends)
+            {
+                bool needsBeacon = Presence.Failed || IsOnOldVersion(f.Id);
+                if (!needsBeacon) continue;
+
+                var w = Protocol.W.Begin(Msg.Beacon); w.U8(open ? (byte)1 : (byte)0);
+                w.SendTo(f.Id, SteamNet.SendUnreliable);
+            }
+        }
+
+        [HideFromIl2Cpp]
+        private string MyLobbyWord()
+        {
+            if (_role != Role.Host) return Presence.LobbyNone;
+            bool open = Net.Peers.Count < Net.MaxPlayers - 1;
+            return open ? Presence.LobbyOpen : Presence.LobbyFull;
+        }
+
+        // friends worth a connection line in the log
+        [HideFromIl2Cpp]
+        private List<SteamNet.Friend> FriendsWorthWatching()
+        {
+            _watchedFriends.Clear();
+            foreach (var f in _friends)
+            {
+                bool talking = Net.Peers.ContainsKey(f.Id) || f.Id == _joinTarget || f.Id == _invitedFriend;
+                bool hasMod = ModState(f.Id) <= 1;
+                if (talking || hasMod) _watchedFriends.Add(f);
+            }
+            return _watchedFriends;
         }
 
         [HideFromIl2Cpp]

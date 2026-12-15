@@ -142,10 +142,12 @@ namespace PlayroomsCoop
                 var f = _friends[i];
                 var (hosting, open) = FriendState(f.Id);
                 int mod = ModState(f.Id);
-                string state = mod == 2 ? $"<color=#888888>{NetCheck.Label(f.Id)}</color>"
-                             : mod == 1 ? "<color=#FFB066>different mod version</color>"
-                             : hosting ? (open ? "<color=#7CFC7C>HOSTING</color>" : "<color=#BBBBBB>in a game</color>")
-                             : mod == 3 ? "<color=#BBBBBB>checking...</color>" : "<color=#BBBBBB>has the mod</color>";
+                // one long chain, before friends with the mod could show a connection problem too
+                // string state = mod == 2 ? $"<color=#888888>{NetCheck.Label(f.Id)}</color>"
+                //              : mod == 1 ? "<color=#FFB066>different mod version</color>"
+                //              : hosting ? (open ? "<color=#7CFC7C>HOSTING</color>" : "<color=#BBBBBB>in a game</color>")
+                //              : mod == 3 ? "<color=#BBBBBB>checking...</color>" : "<color=#BBBBBB>has the mod</color>";
+                string state = FriendLabel(f.Id, mod, hosting, open);
                 GUI.Label(new Rect(PanelX + Pad, _y + 3f, 440f, 26f), $"{f.Name}   <size=13>{state}</size>", _textStyle);
 
                 string action = null;
@@ -165,6 +167,22 @@ namespace PlayroomsCoop
                 _rowH = 34f;
                 NextRow();
             }
+        }
+
+        // the grey or coloured word next to a friend's name
+        [HideFromIl2Cpp]
+        private string FriendLabel(ulong id, int mod, bool hosting, bool open)
+        {
+            if (mod == 2) return $"<color=#888888>{NetCheck.Label(id)}</color>";
+            if (mod == 1) return "<color=#FFB066>different mod version</color>";
+
+            string trouble = Net.Peers.ContainsKey(id) ? null : NetCheck.Trouble(id);
+            if (trouble != null) return $"<color=#888888>{trouble}</color>";
+
+            if (hosting && open) return "<color=#7CFC7C>HOSTING</color>";
+            if (hosting) return "<color=#BBBBBB>in a game</color>";
+            if (mod == 3) return "<color=#BBBBBB>checking...</color>";
+            return "<color=#BBBBBB>has the mod</color>";
         }
 
         private void DrawLobby()

@@ -144,6 +144,43 @@ namespace PlayroomsCoop
             return Utf8(SteamAPI_ISteamFriends_GetFriendPersonaName(_friends, id)) ?? id.ToString();
         }
 
+        // steam status shared with friends in the same game
+        public static bool SetMyStatus(string key, string value)
+        {
+            if (!Ready) return false;
+
+            byte[] keyText = NullEnded(key);
+            byte[] valueText = NullEnded(value);
+            fixed (byte* keyPointer = keyText)
+            fixed (byte* valuePointer = valueText)
+            {
+                return SteamAPI_ISteamFriends_SetRichPresence(_friends, keyPointer, valuePointer);
+            }
+        }
+
+        public static string FriendStatus(ulong id, string key)
+        {
+            if (!Ready || id == 0) return "";
+
+            byte[] keyText = NullEnded(key);
+            IntPtr found;
+            fixed (byte* keyPointer = keyText)
+            {
+                found = SteamAPI_ISteamFriends_GetFriendRichPresence(_friends, id, keyPointer);
+            }
+
+            if (found == IntPtr.Zero) return "";
+            return Marshal.PtrToStringUTF8(found) ?? "";
+        }
+
+        private static byte[] NullEnded(string text)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(text ?? "");
+            byte[] withEnd = new byte[bytes.Length + 1];
+            Array.Copy(bytes, withEnd, bytes.Length);
+            return withEnd;
+        }
+
         public static bool Send(ulong to, byte[] data, int len, int flags)
         {
             if (!Ready || to == 0) return false;
@@ -326,6 +363,11 @@ namespace PlayroomsCoop
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.I1)]
         private static extern bool SteamAPI_ISteamFriends_GetFriendGamePlayed(IntPtr self, ulong id, out FriendGameInfo info);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        private static extern bool SteamAPI_ISteamFriends_SetRichPresence(IntPtr self, byte* key, byte* value);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr SteamAPI_ISteamFriends_GetFriendRichPresence(IntPtr self, ulong id, byte* key);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         private static extern int SteamAPI_ISteamNetworkingMessages_SendMessageToUser(IntPtr self, ref NetIdentity remote, byte* data, uint size, int flags, int channel);

@@ -33,6 +33,8 @@ namespace PlayroomsCoop
         private const float JoinTimeout = 20.6f;
         private const float PeerTimeout = 15.35f;
         private const float InviteLife = 30f;
+        private const float HelloAnswerGap = 6.45f;
+        private const float OldBeaconEvery = 2.15f;
 
         private const int KeyR = 0x52, KeyK = 0x4B, KeyS = 0x53, KeyY = 0x59, KeyN = 0x4E, KeyC = 0x43;
 
@@ -73,6 +75,11 @@ namespace PlayroomsCoop
         private readonly Dictionary<ulong, (float time, bool open)> _beacons = new Dictionary<ulong, (float, bool)>();
         private readonly Dictionary<ulong, (float time, byte version)> _modSeen = new Dictionary<ulong, (float, byte)>();
         private float _lastModHello, _steamReadyAt = -1f;
+
+        // friends' steam status, and pings from older versions
+        private readonly Dictionary<ulong, Presence.FriendStatus> _friendStatus = new Dictionary<ulong, Presence.FriendStatus>();
+        private readonly Dictionary<ulong, float> _helloAnswered = new Dictionary<ulong, float>();
+        private readonly List<SteamNet.Friend> _watchedFriends = new List<SteamNet.Friend>();
 
         // friends steam doesn't show as in playrooms can still reach us, their game status lags or is hidden sometimes
         private List<ulong> _allFriendIds = new List<ulong>();
@@ -150,6 +157,7 @@ namespace PlayroomsCoop
                 _lastFriendRefresh = now;
                 _friends = SteamNet.GetFriendsInThisGame();
                 _allFriendIds = SteamNet.GetAllFriendIds();
+                ReadFriendStatuses();
                 _friends.Sort((a, b) =>
                 {
                     int ra = FriendRank(a.Id), rb = FriendRank(b.Id);
@@ -163,11 +171,20 @@ namespace PlayroomsCoop
                 foreach (var friendId in _allFriendIds) SteamNet.Accept(friendId);
                 if (_joinTarget != 0) SteamNet.Accept(_joinTarget);
                 foreach (var id in Net.Peers.Keys) SteamNet.Accept(id);
-                NetCheck.Tick(_friends);
+                // logged every friend in playrooms, back when everyone got pinged
+                // NetCheck.Tick(_friends);
+                NetCheck.Tick(FriendsWorthWatching());
+                Presence.Publish(now, MyLobbyWord());
             }
 
             if (_steamReadyAt < 0f) _steamReadyAt = now;
-            if (now - _lastModHello > 8f)
+            // tried this first, pinged every friend in playrooms every 8 s, even the ones without the mod
+            // if (now - _lastModHello > 8f)
+            // {
+            //     _lastModHello = now;
+            //     foreach (var f in _friends) Protocol.SendSimple(f.Id, Msg.ModHello, SteamNet.SendUnreliable);
+            // }
+            if (Presence.Failed && now - _lastModHello > 8f)
             {
                 _lastModHello = now;
                 foreach (var f in _friends) Protocol.SendSimple(f.Id, Msg.ModHello, SteamNet.SendUnreliable);
@@ -182,20 +199,34 @@ namespace PlayroomsCoop
             switch (_role)
             {
                 case Role.Host:
-                    if (now - _lastBeacon > 2f)
+                    // tried this first, every friend in playrooms got the beacon every 2 s
+                    // if (now - _lastBeacon > 2f)
+                    // {
+                    //     _lastBeacon = now;
+                    //     bool open = Net.Peers.Count < Net.MaxPlayers - 1;
+                    //     foreach (var f in _friends)
+                    //     {
+                    //         var w = Protocol.W.Begin(Msg.Beacon); w.U8(open ? (byte)1 : (byte)0);
+                    //         w.SendTo(f.Id, SteamNet.SendUnreliable);
+                    //     }
+                    // }
+                    if (now - _lastBeacon > OldBeaconEvery)
                     {
                         _lastBeacon = now;
-                        bool open = Net.Peers.Count < Net.MaxPlayers - 1;
-                        foreach (var f in _friends)
-                        {
-                            var w = Protocol.W.Begin(Msg.Beacon); w.U8(open ? (byte)1 : (byte)0);
-                            w.SendTo(f.Id, SteamNet.SendUnreliable);
-                        }
+                        SendBeaconsToOldVersions();
                     }
                     if (_invitedFriend != 0)
                     {
+                        // said the same thing even when steam couldn't connect us at all
+                        // if (Net.Peers.ContainsKey(_invitedFriend)) _invitedFriend = 0;
+                        // else if (now - _invitedAt > InviteLife) { SetStatus($"{SteamNet.NameOf(_invitedFriend)} didn't answer the invite."); _invitedFriend = 0; }
                         if (Net.Peers.ContainsKey(_invitedFriend)) _invitedFriend = 0;
-                        else if (now - _invitedAt > InviteLife) { SetStatus($"{SteamNet.NameOf(_invitedFriend)} didn't answer the invite."); _invitedFriend = 0; }
+                        else if (now - _invitedAt > InviteLife)
+                        {
+                            string invitedName = SteamNet.NameOf(_invitedFriend);
+                            SetStatus(NetCheck.Why(invitedName, _invitedFriend) ?? $"{invitedName} didn't answer the invite.");
+                            _invitedFriend = 0;
+                        }
                         else if (now - _lastInviteSend > 3f)
                         {
                             _lastInviteSend = now;
@@ -216,7 +247,10 @@ namespace PlayroomsCoop
                         }
                         if (now - _joinStarted > JoinTimeout)
                         {
-                            SetStatus($"No answer from {SteamNet.NameOf(_joinTarget)}. Their lobby may have closed.");
+                            // said this even when steam couldn't connect us at all
+                            // SetStatus($"No answer from {SteamNet.NameOf(_joinTarget)}. Their lobby may have closed.");
+                            string hostName = SteamNet.NameOf(_joinTarget);
+                            SetStatus(NetCheck.Why(hostName, _joinTarget) ?? $"No answer from {hostName}. Their lobby may have closed.");
                             ResetSession();
                         }
                     }
@@ -265,7 +299,14 @@ namespace PlayroomsCoop
         [HideFromIl2Cpp]
         private void OnMessage(ulong from, byte[] buf, int len)
         {
-            if (Protocol.IsModHello(buf, len, out byte theirVersion)) { _modSeen[from] = (Now, theirVersion); return; }
+            // a ping only told us they have the mod, everyone pinged everyone anyway
+            // if (Protocol.IsModHello(buf, len, out byte theirVersion)) { _modSeen[from] = (Now, theirVersion); return; }
+            if (Protocol.IsModHello(buf, len, out byte theirVersion))
+            {
+                _modSeen[from] = (Now, theirVersion);
+                AnswerHello(from);
+                return;
+            }
             if (!Protocol.TryReadHeader(buf, len, out Msg type)) return;
             float now = Now;
             _modSeen[from] = (now, Protocol.Version);

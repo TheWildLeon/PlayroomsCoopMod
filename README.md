@@ -132,7 +132,7 @@ The log is at `BepInEx\LogOutput.log` in the game folder. If it contains `Playro
 - **Log exists but a mod's "loaded" line is missing:** check that the mod files are in the places shown in step 3, not in an extra folder such as `PlayroomsCoop_1.3.1\BepInEx`.
 - **Nothing happens when pressing F8:** click into the game window first, and check the log for the "loaded" line.
 - **Your friend shows "no reply", "connecting..." or "can't connect":** Steam can't connect your games. On both PCs, allow Playrooms through Windows Firewall (Windows Security > Firewall & network protection > Allow an app through firewall) and any antivirus firewall, turn off VPNs, and restart Steam. School, work and dorm networks often block it.
-- **Your friend shows "no mod reply":** the connection works, but their game didn't answer. Check their install and their log for the "loaded" line.
+- **Your friend shows "no mod" or "no mod reply":** their game isn't running the co-op mod. Check their install and their log for the "loaded" line.
 - **Your friend isn't listed in the F8 menu:** they must be on your Steam friends list, in-game in Playrooms, with the same mod versions.
 - **No New Game+ in the menu:** only saves that reached the end credits count.
 - **The first launch after a Playrooms update is slow:** this is normal. The patcher rebuilds its files whenever the game updates.
