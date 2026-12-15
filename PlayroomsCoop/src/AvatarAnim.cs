@@ -7,7 +7,7 @@ namespace PlayroomsCoop
     {
         private bool _air, _sliding, _carrying, _sucking, _hasToolPose, _toolShown, _animStarted, _flashOn;
         private Transform _flashPivot;
-        private Light _flash;
+        private Behaviour _flash;
         private float _nextFlashTry;
         private byte _tool;
         private Vector3 _toolPos, _toolTarget, _animPos;
@@ -34,7 +34,7 @@ namespace PlayroomsCoop
             // a teleport is not a step
             if (!_animStarted || dx * dx + dz * dz > 4f) { _animStarted = true; dx = dz = 0f; }
 
-            float yaw = _yaw * Mathf.Deg2Rad, sin = Mathf.Sin(yaw), cos = Mathf.Cos(yaw);
+            float yaw = _yaw * Mathf.Deg2Rad, sin = Mathf.Sin(yaw), cos = (float)Math.Cos(yaw);
             float k = 1f - Mathf.Exp(-dt * 12f);
             _forward += ((dx * sin + dz * cos) / dt - _forward) * k;
             _side += ((dx * cos - dz * sin) / dt - _side) * k;
@@ -44,14 +44,14 @@ namespace PlayroomsCoop
 
             float eye = Mathf.Clamp(_standH > 0f ? Mathf.Min(_eyeH, _standH) : _eyeH, 0.45f, 2.4f);
             float walk = Mathf.Clamp01(_speed / 2.5f) * (1f - _airBlend) * (1f - _slideBlend);
-            _phase = (_phase + _speed * dt * 3.2f) % (Mathf.PI * 2f);
+            _phase = (_phase + _speed * dt * 3.2f) % ((float)Math.PI * 2f);
             float stride = Mathf.Min(0.12f + _speed * 0.045f, 0.4f) * walk;
             float dirF = _speed > 0.05f ? _forward / _speed : 1f, dirS = _speed > 0.05f ? _side / _speed : 0f;
 
             for (int i = 0; i < 2; i++)
             {
                 float side = i == 0 ? -1f : 1f;
-                float p = _phase + i * Mathf.PI, swing = Mathf.Sin(p), lift = Mathf.Max(0f, Mathf.Cos(p));
+                float p = _phase + i * (float)Math.PI, swing = Mathf.Sin(p), lift = Mathf.Max(0f, (float)Math.Cos(p));
                 _feet[i].localPosition = new Vector3(
                     side * 0.13f + swing * stride * dirS,
                     -eye + 0.06f + lift * 0.14f * walk + _airBlend * 0.16f + _slideBlend * 0.1f,
@@ -67,7 +67,7 @@ namespace PlayroomsCoop
                 _hands[i].localPosition = Vector3.Lerp(_hands[i].localPosition, hand, 1f - Mathf.Exp(-dt * 24f));
             }
 
-            // The eye point stays put so name tags and aim still match: the body hangs from the head and swings against the lean.
+            // body hangs from the head and swings with the lean
             float bob = Mathf.Abs(Mathf.Sin(_phase)) * 0.035f * walk;
             float lean = Mathf.Clamp(_forward * 1.6f, -8f, 10f) * (1f - _slideBlend) - _slideBlend * 35f;
             float roll = Mathf.Clamp(-_side * 1.4f, -7f, 7f);
@@ -89,7 +89,7 @@ namespace PlayroomsCoop
             _toolPos = Vector3.Lerp(_toolPos, _toolTarget, k);
             _toolRot = Nlerp(_toolRot, _toolTargetRot, k);
             var shown = _toolPos;
-            // the game's suction shake is faster than the send rate
+            // suction shake, made up here
             if (_sucking)
             {
                 float t = Time.realtimeSinceStartup * 55f;
@@ -125,23 +125,28 @@ namespace PlayroomsCoop
 
     internal static partial class World
     {
-        // A copy of the game's own flashlight light (HDRP needs its extra light data), without its sounds.
-        internal static Light BuildFlashlight(Transform parent)
+        // copy of the game's flashlight, no sounds
+        internal static Behaviour BuildFlashlight(Transform parent)
         {
             if (_localFlash == null) return null;
             try
             {
-                var go = UnityEngine.Object.Instantiate(_localFlash.gameObject, parent, false);
+                var go = UnityEngine.Object.Instantiate(_localFlash.gameObject);
+                go.transform.SetParent(parent, false);
                 go.name = "PlayroomsCoop_Flashlight";
                 foreach (var c in go.GetComponents<Component>())
                 {
-                    string n = c.GetIl2CppType().Name;
+                    string n = R.Get<string>(R.Call(c, "GetIl2CppType"), "Name");
                     if (n.StartsWith("AudioSourceOutput")) UnityEngine.Object.DestroyImmediate(c);
                 }
-                foreach (var c in go.GetComponents<AudioSource>()) UnityEngine.Object.DestroyImmediate(c);
-                go.transform.localPosition = new Vector3(0.18f, -0.12f, 0.35f); // in front of the head sphere, or it shadows its own light
+                var sounds = CoopBehaviour.GenericCall(go, "GetComponents", R.T("UnityEngine.AudioSource"));
+                foreach (var sound in R.Items(sounds))
+                {
+                    UnityEngine.Object.DestroyImmediate(sound as UnityEngine.Object);
+                }
+                go.transform.localPosition = new Vector3(0.18f, -0.12f, 0.35f);
                 go.transform.localRotation = Quaternion.identity;
-                var light = go.GetComponent<Light>();
+                var light = CoopBehaviour.GenericCall(go, "GetComponent", R.T("UnityEngine.Light")) as Behaviour;
                 light.enabled = false;
                 Plugin.Log.LogInfo("[Avatars] showing another player's flashlight");
                 return light;
@@ -154,11 +159,11 @@ namespace PlayroomsCoop
         }
 
         private static object _slideB, _carryB, _flashB, _animWorld;
-        private static Light _localFlash;
+        private static Behaviour _localFlash;
         private static float _nextAnimFind;
         private static bool _animWarned;
 
-        // What the local player is doing, and where the held tool really is (sway, equip, flick) relative to the camera's yaw.
+        // what we're doing and where our tool is, for the pose packet
         internal static void CapturePlayerAnim(float now, Vector3 cam, ref PoseState s)
         {
             if (!_connected) return;
@@ -170,14 +175,14 @@ namespace PlayroomsCoop
                     _slideB = MenuInput.FindPlayerBehaviour("SlideBehaviour");
                     _carryB = MenuInput.FindPlayerBehaviour("CarryBehaviour");
                     _flashB = MenuInput.FindPlayerBehaviour("FlashlightBehaviour");
-                    _localFlash = _flashB == null ? null : R.Get(R.Get(_flashB, "FlashlightBehaviourData"), "LightSource") as Light;
+                    _localFlash = _flashB == null ? null : R.Get(R.Get(_flashB, "FlashlightBehaviourData"), "LightSource") as Behaviour;
                     _animWorld = _slideB != null && _carryB != null ? _ballService : null;
                 }
                 if (R.Same(_animWorld, _ballService))
                 {
                     s.Sliding = Convert.ToBoolean(R.Get(_slideB, "IsSliding"));
                     s.Carrying = Convert.ToBoolean(R.Get(R.Get(_carryB, "CarryBehaviourState"), "IsCarrying"));
-                    // the light, not the state: it is also off while the battery recharges
+                    // is the light actually on
                     s.FlashOn = _localFlash != null && _localFlash.enabled;
                 }
 
@@ -195,8 +200,8 @@ namespace PlayroomsCoop
                 Vector3 d = vis.position - cam;
                 if (d.sqrMagnitude > 9f) return;
                 Quaternion q = vis.rotation;
-                float yaw = s.Yaw * Mathf.Deg2Rad, sin = Mathf.Sin(yaw), cos = Mathf.Cos(yaw);
-                float qs = -Mathf.Sin(yaw * 0.5f), qc = Mathf.Cos(yaw * 0.5f);
+                float yaw = s.Yaw * Mathf.Deg2Rad, sin = Mathf.Sin(yaw), cos = (float)Math.Cos(yaw);
+                float qs = -Mathf.Sin(yaw * 0.5f), qc = (float)Math.Cos(yaw * 0.5f);
                 s.ToolPos = new Vector3(d.x * cos - d.z * sin, d.y, d.x * sin + d.z * cos);
                 s.ToolRot = new Quaternion(qc * q.x + qs * q.z, qc * q.y + qs * q.w, qc * q.z - qs * q.x, qc * q.w - qs * q.y);
                 s.HasToolPose = true;

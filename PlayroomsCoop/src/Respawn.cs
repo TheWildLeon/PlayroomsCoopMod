@@ -42,6 +42,9 @@ namespace PlayroomsCoop
         internal static bool OnDeathFlow(object playJumpscare, ref bool result)
         {
             if (!_connected || !Respawn.Enabled) return true;
+            // refused the death, so the eventity vanished and the catch never played
+            // if (InEventRun()) return OnEventDeath(ref result);
+            if (InEventRun()) return OnEventDeath(playJumpscare, ref result);
             float now = Time.realtimeSinceStartup;
             if (_respawnAt >= 0f || now < _respawnCooldownUntil) { result = false; return false; }
             bool day = IsDayPhase();
@@ -73,6 +76,7 @@ namespace PlayroomsCoop
 
         internal static void OnDeathFlowDone(bool started)
         {
+            if (_eventCatchRunning) return;
             if (!started || !_connected) return;
             _localDead = true; _followDeathAt = -1f;
             Protocol.W.Begin(Msg.PlayerDied).SendAll(SteamNet.SendReliable);
@@ -151,6 +155,19 @@ namespace PlayroomsCoop
                 _scareDoneIl2Cpp = convert.Invoke(null, new object[] { _onScareDone });
             }
             catch (Exception e) { Plugin.Log.LogWarning("[Respawn] jumpscare callback: " + e.Message); }
+            return _scareDoneIl2Cpp;
+        }
+
+        // same done callback, built without a game delegate to copy the type from
+        private static object ScareDoneAction()
+        {
+            if (_scareDoneIl2Cpp != null) return _scareDoneIl2Cpp;
+
+            var actionType = R.T("Il2CppSystem.Action");
+            _onScareDone = () => _scareDone = true;
+            var support = Type.GetType("Il2CppInterop.Runtime.DelegateSupport, Il2CppInterop.Runtime", true);
+            var convert = support.GetMethod("ConvertDelegate").MakeGenericMethod(actionType);
+            _scareDoneIl2Cpp = convert.Invoke(null, new object[] { _onScareDone });
             return _scareDoneIl2Cpp;
         }
 

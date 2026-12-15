@@ -15,6 +15,7 @@ namespace PlayroomsCoop
         private static readonly HashSet<string> _known = new HashSet<string>();
         private static readonly List<string> _prefixes = new List<string>();
         private static readonly HashSet<string> _levels = new HashSet<string>();
+        private static readonly List<string> _levelPrefixes = new List<string>();
         private static readonly string[] IntroKeys = { "first_door_opened" };
         private static float _nextPoll, _lastKeyScan = -99f;
 
@@ -58,6 +59,36 @@ namespace PlayroomsCoop
             }
             catch { }
             foreach (var c in R.FindAll(R.T("TwoPixels.Display.DayTimeClock"))) TryAddKey(c, "UnlockStatistic");
+
+            // eventskill in the event, one player finding one finds it for everyone
+            var eventskillType = R.T(EventGameNames.Eventskill);
+            if (eventskillType != null && R.GetStatic(eventskillType, "FoundStatisticPrefix") is string foundPrefix && foundPrefix.Length > 0 && !_prefixes.Contains(foundPrefix))
+            {
+                _prefixes.Add(foundPrefix);
+                // printed the game's statistic name, which names the event item
+                // Plugin.Log.LogInfo($"[Event] eventskill finds are shared (statistics starting with {foundPrefix})");
+                Plugin.Log.LogInfo("[Event] eventskill finds are shared");
+            }
+
+            // eventdrops in the event, where they sit and whether they're opened, any change goes to everyone
+            AddLevelPrefix(R.T(EventGameNames.EventdropSpawner), "SlotStatisticPrefix", "where eventdrops are");
+            // shared the opened state, but then the other game hid the eventdrop without the opening, now each game opens it itself
+            // AddLevelPrefix(R.T(EventGameNames.EventdropBox), "OpenedStatisticPrefix", "opened eventdrops");
+
+            // the event's daily doors and what's behind them, nightly eventdrops, the crowd, rain days, decorations and lexi
+            AddLevelPrefix(R.T(EventGameNames.EventDailyDoor), "OpenedStatisticPrefix", "daily doors");
+            AddLevelKey(R.T(EventGameNames.EventdropNightly), "DayStatistic", "nightly eventdrops");
+            AddLevelKey(R.T(EventGameNames.EventCrowd), "DefeatedStatistic", "the event crowd");
+            AddLevelKey(R.T(EventGameNames.EventRide), "FoundStatistic", "the ride");
+            var rainType = R.T(EventGameNames.EventRain);
+            foreach (var rainDay in RainStatistics)
+            {
+                AddLevelKey(rainType, rainDay, "rain days");
+            }
+            AddDailySpecials();
+            AddDecorSlots();
+            AddLexiEscape();
+
             foreach (var tv in R.FindAll(R.T("TwoPixels.Collectables.CleanroomTv")))
             {
                 try { var k = R.Get<string>(tv, "ChannelStatistic"); if (!string.IsNullOrEmpty(k)) _levels.Add(k); } catch { }
@@ -70,9 +101,82 @@ namespace PlayroomsCoop
             }
         }
 
+        private static void AddLevelPrefix(Type type, string member, string what)
+        {
+            if (type == null) return;
+            var prefix = R.GetStatic(type, member) as string;
+            if (string.IsNullOrEmpty(prefix) || _levelPrefixes.Contains(prefix)) return;
+            _levelPrefixes.Add(prefix);
+            // printed the game's statistic name, which names the event item
+            // Plugin.Log.LogInfo($"[Event] {what} are shared (statistics starting with {prefix})");
+            Plugin.Log.LogInfo($"[Event] {what} are shared");
+        }
+
+        private static readonly string[] RainStatistics = { "RainDayStatistic", "GoldDayStatistic", "GoldLeftStatistic", "GoldTurnedStatistic", "GoldShowerDayStatistic", "GoldShowerPendingStatistic" };
+        private static readonly HashSet<string> _loggedShared = new HashSet<string>();
+
+        // one exact statistic, any change goes to everyone
+        private static void AddLevelKey(Type type, string member, string what)
+        {
+            if (type == null) return;
+            var key = R.GetStatic(type, member) as string;
+            AddLevelKeyValue(key, what);
+        }
+
+        private static void AddLevelKeyValue(string key, string what)
+        {
+            if (string.IsNullOrEmpty(key) || !_levels.Add(key)) return;
+            if (_loggedShared.Add(what)) Plugin.Log.LogInfo($"[Event] {what} are shared");
+        }
+
+        // what's behind each daily door, the game names them through Key(name)
+        private static void AddDailySpecials()
+        {
+            foreach (var special in R.FindAll(R.T(EventGameNames.EventDailySpecial)))
+            {
+                var prefix = R.Call(special, "Key", "") as string;
+                if (string.IsNullOrEmpty(prefix) || _levelPrefixes.Contains(prefix)) continue;
+                _levelPrefixes.Add(prefix);
+                if (_loggedShared.Add("daily specials")) Plugin.Log.LogInfo("[Event] daily specials are shared");
+            }
+        }
+
+        // decorations, the game keeps its slot statistic names in a list once it has looked at them
+        private static void AddDecorSlots()
+        {
+            var decorType = R.T(EventGameNames.EventDecor);
+            if (decorType == null) return;
+            var slots = R.GetStatic(decorType, "_slotStatistics");
+            if (slots == null) return;
+            foreach (var key in R.Items(R.Get(slots, "Keys")))
+            {
+                AddLevelKeyValue(key as string, "decorations");
+            }
+        }
+
+        private static void AddLexiEscape()
+        {
+            foreach (var lexi in R.FindAll(R.T("TwoPixels.EasterEgg.LexiCleanRoom")))
+            {
+                AddLevelKeyValue(R.Get<string>(lexi, "escapedStatistic"), "lexi's escape");
+            }
+        }
+
+        private static bool IsLevelKey(string key)
+        {
+            if (_levels.Contains(key)) return true;
+            foreach (var prefix in _levelPrefixes)
+            {
+                if (key.StartsWith(prefix, StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
         private static bool IsUnlockKey(string key)
         {
-            if (_known.Contains(key) || _levels.Contains(key)) return true;
+            // before eventdrops were shared
+            // if (_known.Contains(key) || _levels.Contains(key)) return true;
+            if (_known.Contains(key) || IsLevelKey(key)) return true;
             foreach (var pre in _prefixes) if (key.StartsWith(pre, StringComparison.Ordinal)) return true;
             string k = key.ToLowerInvariant();
             return k.Contains("unlock") || k.Contains("owned") || k.Contains("purchas") || k.Contains("bought") || k.Contains("granted");
@@ -105,7 +209,9 @@ namespace PlayroomsCoop
                 foreach (var kv in cur)
                 {
                     bool had = _last.TryGetValue(kv.Key, out int last);
-                    if (_levels.Contains(kv.Key))
+                    // before eventdrops were shared
+                    // if (_levels.Contains(kv.Key))
+                    if (IsLevelKey(kv.Key))
                     {
                         if ((!_snapshotSent && _isHost) || (had && kv.Value != last) || (!had && _baselined))
                             changed.Add((kv.Key, kv.Value));
@@ -145,10 +251,17 @@ namespace PlayroomsCoop
                 int applied = 0;
                 foreach (var (key, value) in items)
                 {
-                    if (value < 0 || value > 100000) continue;
+                    // eventdrop spots can go past this
+                    // if (value < 0 || value > 100000) continue;
+                    if (value < 0) continue;
+                    if (value > 100000 && !IsLevelKey(key)) continue;
                     if (!IsUnlockKey(key)) { float t = UnityEngine.Time.realtimeSinceStartup; if (t - _lastKeyScan > 10f) ScanKeys(t); if (!IsUnlockKey(key)) continue; }
                     cur.TryGetValue(key, out int local);
-                    if (_levels.Contains(key) ? value == local : value <= local) continue;
+                    // before eventdrops were shared
+                    // if (_levels.Contains(key) ? value == local : value <= local) continue;
+                    bool isLevel = IsLevelKey(key);
+                    if (isLevel && value == local) continue;
+                    if (!isLevel && value <= local) continue;
                     _applying = true;
                     try { R.Call(stats, "SetStatistic", key, value); applied++; }
                     finally { _applying = false; }

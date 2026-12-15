@@ -158,7 +158,8 @@ internal static class Ui
 
     private static void DrawOptions(int w, int h)
     {
-        const float W = 720f, H = 500f;
+        // const float W = 720f, H = 500f;
+        const float W = 720f, H = 540f;
         float left = Math.Max(10f, (w - W) * 0.5f), top = Math.Max(10f, (h - H) * 0.5f);
         GUI.Box(new Rect(0f, 0f, w, h), "", _backdrop);
         Panel(new Rect(left, top, W, H));
@@ -201,6 +202,15 @@ internal static class Ui
         {
             if (GUI.Button(new Rect(x, y, 70f, 30f), Check(_opts.Kit), _button)) _opts.Kit = !_opts.Kit;
             GUI.Label(new Rect(x + 84f, y + 2f, W - 124f, 36f), "<b>Starter kit</b>   " + RunOptions.KitText, _small);
+        }
+
+        // expanded skills lives in the co-op mod, only shown when it's installed
+        bool? expanded = Coop.ExpandedSkills;
+        if (expanded.HasValue)
+        {
+            y += 40f;
+            if (GUI.Button(new Rect(x, y, 70f, 30f), Check(expanded.Value), _button)) Coop.ExpandedSkills = !expanded.Value;
+            GUI.Label(new Rect(x + 84f, y + 5f, W - 124f, 24f), "<b>Expanded skills</b>   32 upgrades go up to level 8 (a Co-op setting, also in its F8 menu).", _small);
         }
 
         float by = top + H - 56f;

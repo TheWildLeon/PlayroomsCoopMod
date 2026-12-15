@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace PlayroomsCoop
 {
-    // Adds levels 6 to 8 to upgrades. Not configurable: every player in a session needs the same levels.
+    // expanded skills, upgrade levels 6 to 8
     internal static class ExtraLevels
     {
         private const string SkillServiceT = "TwoPixels.Services.Skill.SkillService";
@@ -12,7 +12,7 @@ namespace PlayroomsCoop
         private const int VanillaMax = 5, Added = 3, DontUnloadUnusedAsset = 32;
         private const string StatPrefix = "coop_extra_level_", EffectPrefix = "PlayroomsCoop_";
 
-        // Only upgrades where "more" is safe: shrinking cooldowns would pass zero, coffee and fruit kinds are fixed lists, robot_carry has fixed slots.
+        // upgrades that can safely go past 5
         private static readonly string[] Ids =
         {
             "ballvent_force", "ballvent_range", "ballvent_speed", "ballvent_throughput",
@@ -44,15 +44,23 @@ namespace PlayroomsCoop
         public static void Hooks()
         {
             var t = R.T(SkillServiceT);
-            // without these hooks the extra levels would end up in the save file
+            // keep extra levels out of the save
             _hooked = R.Patch(t, "OnAutoSave", 1, typeof(Hooks), nameof(PlayroomsCoop.Hooks.SkillSavePrefix), nameof(PlayroomsCoop.Hooks.SkillSavePostfix))
                    && R.Patch(t, "OnLoadGame", 1, typeof(Hooks), null, nameof(PlayroomsCoop.Hooks.SkillLoadPostfix));
             if (!_hooked) Plugin.Log.LogWarning("[Extra levels] off: the save hooks didn't install");
         }
 
+        // solo and host use their own setting, guests follow the host
+        internal static bool Active()
+        {
+            if (World.IsGuest()) return World.HostExpandedSkills;
+            return Plugin.ExpandedSkills.Value;
+        }
+
         public static void Tick(float now)
         {
             if (!_hooked || now < _next) return;
+            if (!Active()) return;
             _next = now + 0.5f;
             Feature.Try(() =>
             {
@@ -73,15 +81,15 @@ namespace PlayroomsCoop
             return null;
         }
 
-        // Pure rules, checked by SelfCheck.
+        // pure rules, checked by SelfCheck
         internal static int Cost(int lastCost, int step) => (int)Math.Round(lastCost * Math.Pow(1.6, step) / 10.0) * 10;
 
-        // Half of the last vanilla step per extra level, and whole numbers stay whole.
+        // how much each extra level adds
         internal static float Value(float before, float last, int step)
         {
             float add = (last - before) * 0.5f;
-            if (Mathf.Abs(last - Mathf.Round(last)) < 1e-4f && Mathf.Abs(before - Mathf.Round(before)) < 1e-4f && add != 0f)
-                add = Mathf.Sign(add) * Mathf.Max(1f, Mathf.Floor(Mathf.Abs(add) + 0.5f));
+            if (Mathf.Abs(last - (float)Math.Round(last)) < 1e-4f && Mathf.Abs(before - (float)Math.Round(before)) < 1e-4f && add != 0f)
+                add = Math.Sign(add) * Mathf.Max(1f, Mathf.Floor(Mathf.Abs(add) + 0.5f));
             return last + add * step;
         }
 
@@ -189,7 +197,7 @@ namespace PlayroomsCoop
         private static int Read(object dict, string key) =>
             Convert.ToBoolean(R.Call(dict, "ContainsKey", key)) ? Convert.ToInt32(R.Call(dict, "get_Item", key)) : 0;
 
-        // The save file only ever holds vanilla levels, the rest is kept in a statistic. Removing the mod just loses the extra levels.
+        // extra levels live in a statistic
         private static void Sync()
         {
             var levels = SavedLevels();
@@ -241,7 +249,7 @@ namespace PlayroomsCoop
             _hidden.Clear();
         }
 
-        // a reload puts levels back to what the save holds, that is not a refund
+        // reloads put levels back, not a refund
         internal static void OnLoaded() => _above.Clear();
     }
 }

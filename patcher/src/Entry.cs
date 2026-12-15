@@ -11,7 +11,9 @@ namespace PlayroomsPatcher
     [PatcherPluginInfo("com.playroomscoop.patcher", "Playrooms Patcher", Version)]
     public class Entry : BasePatcher
     {
-        public const string Version = "1.0.0";
+        // public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
+        public const string PRCNG = "621585539";
 
         public Entry()
         {

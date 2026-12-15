@@ -333,7 +333,10 @@ namespace PlayroomsCoop
 
         public static void Hooks()
         {
-            R.Patch(R.T(RobotT), "SayClip", 3, typeof(PlayroomsCoop.Hooks), nameof(PlayroomsCoop.Hooks.RobotSayPrefix), nameof(PlayroomsCoop.Hooks.RobotSayPostfix));
+            // the winter update added a text table, so the 3 parameter version is gone
+            // R.Patch(R.T(RobotT), "SayClip", 3, typeof(PlayroomsCoop.Hooks), nameof(PlayroomsCoop.Hooks.RobotSayPrefix), nameof(PlayroomsCoop.Hooks.RobotSayPostfix));
+            bool sayHooked = R.Patch(R.T(RobotT), "SayClip", 4, typeof(PlayroomsCoop.Hooks), nameof(PlayroomsCoop.Hooks.RobotSayPrefix), nameof(PlayroomsCoop.Hooks.RobotSayTablePostfix));
+            if (!sayHooked) R.Patch(R.T(RobotT), "SayClip", 3, typeof(PlayroomsCoop.Hooks), nameof(PlayroomsCoop.Hooks.RobotSayPrefix), nameof(PlayroomsCoop.Hooks.RobotSayPostfix));
         }
 
         private static Obj RobotOf(object robot)
@@ -351,7 +354,7 @@ namespace PlayroomsCoop
             return false;
         }
 
-        internal static void OnSaid(object robot, object clip, bool interrupt, bool subtitle, bool said)
+        internal static void OnSaid(object robot, object clip, bool interrupt, bool subtitle, bool said, string table = null)
         {
             if (!said || _replayingVoice || !_connected || !Feature.Enabled || clip == null) return;
             Feature.Try(() =>
@@ -362,6 +365,7 @@ namespace PlayroomsCoop
                 if (string.IsNullOrEmpty(name)) return;
                 var w = Begin(Msg.RobotSay, o); w.Str(name); w.U8(interrupt ? (byte)1 : (byte)0);
                 w.F32(R.Get<float>(clip, "length")); w.U8(subtitle ? (byte)1 : (byte)0);
+                w.Str(table ?? "");
                 w.SendAll(SteamNet.SendReliable);
             }, "send voice line");
         }
@@ -389,15 +393,35 @@ namespace PlayroomsCoop
             return _clips.TryGetValue(key, out c) ? c : null;
         }
 
-        private static void PlayLine(Obj o, string name, bool interrupt, float length, bool subtitle)
+        // played the line with 3 values, the winter update wants a 4th (the text table)
+        // private static void PlayLine(Obj o, string name, bool interrupt, float length, bool subtitle)
+        // {
+        //     var clip = FindClip(name, length);
+        //     if (clip == null) { Plugin.Log.LogWarning($"[Objects] robot voice line '{name}' not found here"); return; }
+        //     var mi = o.Ref.GetType().GetMethod("SayClip");
+        //     var ps = mi.GetParameters();
+        //     object sub = ps[2].ParameterType == typeof(bool) ? subtitle : (ps[2].ParameterType.IsValueType ? Activator.CreateInstance(ps[2].ParameterType) : null);
+        //     _replayingVoice = true;
+        //     try { mi.Invoke(o.Ref, new[] { clip, (object)interrupt, sub }); }
+        //     finally { _replayingVoice = false; }
+        // }
+        private static void PlayLine(Obj o, string name, bool interrupt, float length, bool subtitle, string table)
         {
             var clip = FindClip(name, length);
             if (clip == null) { Plugin.Log.LogWarning($"[Objects] robot voice line '{name}' not found here"); return; }
+
             var mi = o.Ref.GetType().GetMethod("SayClip");
             var ps = mi.GetParameters();
             object sub = ps[2].ParameterType == typeof(bool) ? subtitle : (ps[2].ParameterType.IsValueType ? Activator.CreateInstance(ps[2].ParameterType) : null);
+
+            var args = new object[ps.Length];
+            args[0] = clip;
+            args[1] = interrupt;
+            args[2] = sub;
+            if (ps.Length > 3) args[3] = string.IsNullOrEmpty(table) ? null : table;
+
             _replayingVoice = true;
-            try { mi.Invoke(o.Ref, new[] { clip, (object)interrupt, sub }); }
+            try { mi.Invoke(o.Ref, args); }
             finally { _replayingVoice = false; }
         }
 
@@ -500,7 +524,9 @@ namespace PlayroomsCoop
                 {
                     string name = r.Str(); bool interrupt = r.U8() == 1; float length = r.F32();
                     bool subtitle = r.Remaining > 0 ? r.U8() == 1 : true;
-                    if (o.Kind == Kind.Robot && !o.Mine) Feature.Try(() => PlayLine(o, name, interrupt, length, subtitle), "robot voice line");
+                    string table = r.Remaining > 0 ? r.Str() : "";
+                    // if (o.Kind == Kind.Robot && !o.Mine) Feature.Try(() => PlayLine(o, name, interrupt, length, subtitle), "robot voice line");
+                    if (o.Kind == Kind.Robot && !o.Mine) Feature.Try(() => PlayLine(o, name, interrupt, length, subtitle, table), "robot voice line");
                     break;
                 }
                 case Msg.ObjClaim:

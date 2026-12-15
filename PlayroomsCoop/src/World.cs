@@ -1,3 +1,4 @@
+using System.Reflection;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -16,6 +17,8 @@ namespace PlayroomsCoop
         public static Feature Balls, Pits, Entity, Clock, Doors, Scares;
 
         private static bool _connected, _isHost;
+        internal static bool HostExpandedSkills = true;
+        internal static bool IsGuest() => _connected && !_isHost;
         public static Vector3? LocalHead;
 
         private static bool _applying;
@@ -85,6 +88,8 @@ namespace PlayroomsCoop
             Clock = new Feature("DayTime", Plugin.SyncDayTime.Value);
             Doors = new Feature("Doors", Plugin.SyncDoors.Value);
             Scares = new Feature("Scares", true);
+            EventSupport = new Feature("Event", true);
+            LightsOut = new Feature("LightsOut", true);
             BroomInit();
             FlightsInit();
             SusanneInit();
@@ -107,6 +112,8 @@ namespace PlayroomsCoop
             _pitSeen.Clear(); _pitRemote.Clear(); _outPitAdds.Clear(); _pitTarget.Clear(); _pitPending.Clear();
             _doorLast.Clear(); _doorIgnoreUntil.Clear(); _doorCloseWait.Clear(); _dayLastPhase = -1;
             _moving.Clear(); _recentTaken.Clear(); _outMoved.Clear(); _outLive.Clear(); _recentPuppet.Clear(); _mutedLive.Clear(); _settleCool.Clear();
+            // before malionaro's changes
+            // _restQueue.Clear(); BroomReset(); SusanneReset(); RespawnReset();
             _restQueue.Clear(); BroomReset(); SusanneReset(); RespawnReset(); FlightsReset();
             foreach (var v in _disabledVents) { try { if (Alive(v)) ((Behaviour)v).enabled = true; } catch { } }
             _disabledVents.Clear(); _ventIntakes.Clear();
@@ -127,6 +134,8 @@ namespace PlayroomsCoop
             if (_proxy != null) { UnityEngine.Object.Destroy(_proxy); _proxy = null; }
             _pendingTakes.Clear(); _outTaken.Clear(); _outPits.Clear(); _outPitAdds.Clear();
             _restQueue.Clear(); BroomReset(); SusanneReset(); RespawnReset();
+            if (_eventCatchRunning) LetGoOfCatch();
+            EventityReset();
             Scares.Try(RestoreDirector, "restore scares");
             Upgrades.OnDisconnected();
             Unlocks.OnDisconnected();
@@ -154,6 +163,7 @@ namespace PlayroomsCoop
             if (!_connected && now - _lastWorldRefresh > 5f) T("find world", () => RefreshWorld(now));
             T("extra levels", () => ExtraLevels.Tick(now));
             T("stray balls", () => Strays.Try(() => StrayTick(now), "stray balls"));
+            T("lights out", () => LightsOut.Try(() => SmoothLightsOutTick(now), "smooth lights out"));
             if (!_connected) return;
 
             if (now - _lastWorldRefresh > 5f) T("find world", () => RefreshWorld(now));
@@ -194,6 +204,8 @@ namespace PlayroomsCoop
             T("scares", () => Scares.Try(() => TuneDirector(now), "ambient scares"));
             T("Susanne", () => Susanne.Try(() => SusanneTick(now, dt), "Susanne"));
             T("respawn", () => Respawn.Try(() => RespawnTick(now), "respawn"));
+            T("event", () => EventSupport.Try(() => EventTick(now), "event"));
+            T("eventities", () => EventSupport.Try(() => { EventityHostTick(now); RemoveOwnEventities(now); EventityCopiesTick(now, dt); EventdropTick(now); ResetShowTick(); }, "eventities"));
         }
 
         private static void InstallHooks()
@@ -216,6 +228,7 @@ namespace PlayroomsCoop
             ExtraLevels.Hooks();
             UnstuckHooks();
             HelpMenuHooks();
+            EventHooks();
             Shared.Hooks();
             R.Patch(R.T("TwoPixels.Interactables.PurchaseInteractable"), "EquipPurchasedTool", 0, typeof(Hooks), nameof(Hooks.EquipToolPrefix), null);
             R.Patch(R.T("TwoPixels.Room.RoomService"), "OnHubDoorStateChanged", 1, typeof(Hooks), nameof(Hooks.HubDoorPrefix), nameof(Hooks.HubDoorPostfix));
@@ -352,18 +365,50 @@ namespace PlayroomsCoop
             return idx;
         }
 
+        // used the place in the room's list, event rooms only list open sections so the places didn't match between players
+        // private static Dictionary<IntPtr, int> BuildIndex(object room)
+        // {
+        //     var map = new Dictionary<IntPtr, int>();
+        //     var spots = R.Get(room, "_ballSpots");
+        //     int n = R.Count(spots);
+        //     for (int i = 0; i < n; i++) map[R.Ptr(R.At(spots, i))] = i;
+        //     return map;
+        // }
         private static Dictionary<IntPtr, int> BuildIndex(object room)
         {
             var map = new Dictionary<IntPtr, int>();
             var spots = R.Get(room, "_ballSpots");
             int n = R.Count(spots);
-            for (int i = 0; i < n; i++) map[R.Ptr(R.At(spots, i))] = i;
+            for (int i = 0; i < n; i++)
+            {
+                var spot = R.At(spots, i);
+                map[R.Ptr(spot)] = SpotNumber(spot, i);
+            }
             return map;
+        }
+
+        // the game's own number for a ball spot, the same on every player's game
+        internal static int SpotNumber(object spot, int placeInList)
+        {
+            if (spot == null) return placeInList;
+            return R.Get<int>(spot, "SpotIndex");
+        }
+
+        internal static object SpotByNumber(object room, int number)
+        {
+            if (room == null || number < 0) return null;
+            int place = Convert.ToInt32(R.Call(room, "SpotSlot", number));
+            if (place < 0) return null;
+
+            var spots = R.Get(room, "_ballSpots");
+            if (place >= R.Count(spots)) return null;
+            return R.At(spots, place);
         }
 
         private static bool HostOnly(Msg type) =>
             type == Msg.WalletState || type == Msg.DayTime || type == Msg.Enemy || type == Msg.EnemyCaught ||
-            type == Msg.EnemyNotice || type == Msg.ObjOwner || type == Msg.PitAmount;
+            type == Msg.EnemyNotice || type == Msg.ObjOwner || type == Msg.PitAmount ||
+            type == Msg.EventityState || type == Msg.EventityCaught;
 
         private static readonly HashSet<ulong> _warnedHostOnly = new HashSet<ulong>();
 
@@ -382,6 +427,7 @@ namespace PlayroomsCoop
                     var r = new Reader(buf, len, Protocol.HeaderSize);
                     int n = r.U16();
                     for (int i = 0; i < n; i++) { var t = (r.Str(), r.I32()); if (_pendingTakes.Count < MaxPendingTakes) _pendingTakes.Enqueue(t); }
+                    _pickupsReceived += n;
                     break;
                 }
                 case Msg.BallsLive:
@@ -489,8 +535,35 @@ namespace PlayroomsCoop
                 case Msg.DevicesHome:
                     OnDevicesHome();
                     break;
+                case Msg.EventReset:
+                    OnEventReset(buf, len);
+                    break;
+                case Msg.EventResync:
+                    OnEventResync();
+                    break;
+                case Msg.EventityState:
+                    EventSupport.Try(() => OnEventityState(buf, len), "eventity positions");
+                    break;
+                case Msg.EventityCaught:
+                    EventSupport.Try(() => OnEventityCaught(buf, len), "eventity catch");
+                    break;
+                case Msg.EventdropOpened:
+                    EventSupport.Try(() => OnEventdropOpened(buf, len), "eventdrop opened");
+                    break;
+                case Msg.EventResetShow:
+                    EventSupport.Try(() => OnEventResetShow(), "reset animation");
+                    break;
+                case Msg.EventlureThrown:
+                    EventSupport.Try(() => OnEventlureThrown(buf, len), "eventlure thrown");
+                    break;
                 case Msg.WaterFx:
                     Water.Try(() => OnWaterMessage(buf, len), "water");
+                    break;
+                case Msg.EventUse:
+                    EventSupport.Try(() => OnEventUse(buf, len), "event use");
+                    break;
+                case Msg.TwitchShared:
+                    EventSupport.Try(() => OnTwitchShared(buf, len), "twitch effect");
                     break;
                 case Msg.BallFlights:
                     Flights.Try(() => OnFlightMessage(buf, len), "ball flights");
@@ -582,8 +655,9 @@ namespace PlayroomsCoop
         public static void FlightIntakePostfix(Vector3 start, Vector3 intake, Color color, Vector3 scale, float duration, float risePower, float shrinkStart) => World.OnFlight(2, start, intake, color, scale, duration, risePower, shrinkStart, 0f);
         public static void FlightFromViewPostfix(Vector3 end, Color color, Vector3 scale, float delay, float duration) => World.OnFlight(3, end, end, color, scale, duration, 0f, 0f, delay);
         public static void FlightArcPostfix(Vector3 start, Vector3 end, Color color, Vector3 scale, float duration, float arcHeight) => World.OnFlight(4, start, end, color, scale, duration, arcHeight, 0f, 0f);
-        public static void FlightDropPostfix(Vector3 start, Vector3 end, Color color, Vector3 scale, float duration, float scaleUpPortion) => World.OnFlight(5, start, end, color, scale, duration, scaleUpPortion, 0f, 0f);
-        // the local vacuum's look, reused for other players' vacuums
+        // public static void FlightDropPostfix(Vector3 start, Vector3 end, Color color, Vector3 scale, float duration, float scaleUpPortion) => World.OnFlight(5, start, end, color, scale, duration, scaleUpPortion, 0f, 0f);
+        public static void FlightDropPostfix(Vector3 start, Vector3 end, Color color, Vector3 scale, float duration, float scaleUpPortion, float shrinkStart) => World.OnFlight(5, start, end, color, scale, duration, scaleUpPortion, shrinkStart, 0f);
+        // our vacuum's look, reused for theirs
         public static void HandVacAirPrefix(float upgrade, bool dark) { if (!HandVacFx.Ticking) { HandVacFx.Upgrade = upgrade; HandVacFx.Dark = dark; } }
         public static void WaterSplashPostfix(Vector3 splashPoint, float strength) => World.OnLocalWater(0, splashPoint, strength);
         public static void WadePrefix(object __instance, out float __state) => __state = World.WadeTime(__instance);
@@ -594,6 +668,7 @@ namespace PlayroomsCoop
         public static bool EquipToolPrefix() => Upgrades.OnEquipPurchasedTool();
         public static bool RobotSayPrefix(object __instance, ref bool __result) => Shared.OnSayPrefix(__instance, ref __result);
         public static void RobotSayPostfix(object __instance, object clip, bool interrupt, bool subtitle, bool __result) => Shared.OnSaid(__instance, clip, interrupt, subtitle, __result);
+        public static void RobotSayTablePostfix(object __instance, object clip, bool interrupt, bool subtitle, string table, bool __result) => Shared.OnSaid(__instance, clip, interrupt, subtitle, __result, table);
         public static bool UnstuckPrefix(object __instance) => World.OnUnstuckButton(__instance);
         public static void ResetBallsPrefix(object __0, out List<(int idx, Vector3 pos)> __state) => __state = World.BallSpotsBefore(__0);
         public static void ResetBallsPostfix(object __0, List<(int idx, Vector3 pos)> __state) { World.SendResetBalls(__0, __state); World.RequestStrayRoomPass(__0); }
@@ -607,6 +682,23 @@ namespace PlayroomsCoop
         public static void GameHealPostfix() => World.GameHealEnd();
         public static void SpotMovedPostfix(object __0) => World.GameMovedSpot(__0);
         public static void DevicesHomePostfix(int __result) => World.SendDevicesHome(__result);
+        public static bool EventDoorPrefix() => World.AllowEventDoor();
+        public static void EventityUpdatePrefix(object __instance) => World.EventityUpdateStarting(__instance);
+        public static void EventityUpdatePostfix() => World.EventityUpdateFinished();
+        public static bool EventityCatchPrefix(object __instance) => World.EventityCatching(__instance);
+        public static void EventityTargetPostfix(ref Vector3 __0, ref bool __result) => World.ChooseEventityTarget(ref __0, ref __result);
+        public static bool EventitySpawnPrefix() => World.AllowEventitySpawn();
+        public static bool EventitySpawnRoutinePrefix(ref bool __result) => World.AllowEventitySpawnRoutine(ref __result);
+        public static bool EventdropDropPrefix(ref bool __result) => World.AllowEventdropDrop(ref __result);
+        public static void EventUsePostfix(object __instance, MethodBase __originalMethod) => World.OnLocalEventUse(__instance, __originalMethod, true);
+        public static void EventUseResultPostfix(object __instance, MethodBase __originalMethod, bool __result) => World.OnLocalEventUse(__instance, __originalMethod, __result);
+        public static bool TwitchExecutePrefix(object __0) => World.TwitchExecuteStarting(__0);
+        public static void TwitchExecutePostfix(object __0, object __result) => World.TwitchExecuteFinished(__0, __result);
+        public static void EventdropOpenPostfix(object __instance, bool __result) => World.OnLocalEventdropOpened(__instance, __result);
+        public static void ResetPlayPostfix(bool __1, bool __result) => World.OnLocalResetShow(__1, __result);
+        public static void EventlureLaunchPostfix(object __instance, Vector3 __0) => World.OnLocalEventlureThrown(__instance, __0);
+        public static void EventResetPrefix() => World.EventResetStarting();
+        public static void EventResetPostfix(bool __result) => World.EventResetFinished(__result);
         public static bool RestartDayPrefix() => World.AllowRestartDay();
         public static void UnstuckCooldownPostfix(ref float __result) => World.OnUnstuckCooldown(ref __result);
     }

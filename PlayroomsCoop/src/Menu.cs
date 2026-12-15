@@ -107,6 +107,7 @@ namespace PlayroomsCoop
                 if (Btn(0, 220f, "Host a game  <b>[H]</b>")) StartHosting();
                 NextRow();
                 Line("<size=13>Up to 4 players. The host is Player 1; others get Players 2 to 4 as they join.</size>", 22f);
+                DrawExpandedSkills();
             }
             else if (_role == Role.Host)
             {
@@ -227,6 +228,7 @@ namespace PlayroomsCoop
                 Gap(4f);
                 if (Btn(0, 200f, "Host settings  <b>[S]</b>")) _view = View.Settings;
                 NextRow();
+                DrawExpandedSkills();
                 if (rows.Count < Net.MaxPlayers) { Gap(6f); DrawFriendList(); }
             }
         }
@@ -238,9 +240,28 @@ namespace PlayroomsCoop
             Line("<size=13>Lobby settings will come in a later update. For now, co-op options</size>", 20f);
             Line("<size=13>(shared wallet, scare amount, what gets shared) are in the config file:</size>", 20f);
             Line("<size=13>BepInEx\\config\\com.playroomscoop.mod.cfg</size>", 24f);
+            DrawExpandedSkills();
             Gap(6f);
             if (Btn(0, 160f, "Back  <b>[S]</b>")) _view = View.Main;
             NextRow();
+        }
+
+        // expanded skills checkbox, guests just see the host's choice
+        private void DrawExpandedSkills()
+        {
+            Gap(4f);
+            if (_role == Role.Client)
+            {
+                string state = World.HostExpandedSkills ? "on" : "off";
+                Line($"<size=13>Expanded skills (upgrades up to level 8): {state}, the host's choice</size>", 22f);
+                return;
+            }
+
+            string box = Plugin.ExpandedSkills.Value ? "[x]" : "[  ]";
+            if (Btn(0, 50f, box)) Plugin.ExpandedSkills.Value = !Plugin.ExpandedSkills.Value;
+            GUI.Label(new Rect(PanelX + Pad + 60f, _y + 4f, PanelW - Pad * 2f - 60f, 26f), "<b>Expanded skills</b>  <size=13>32 upgrades go up to level 8</size>", _textStyle);
+            NextRow();
+            if (!Plugin.ExpandedSkills.Value) Line("<size=13>Turning it off takes effect after restarting the game.</size>", 20f);
         }
 
         private static string ReadyTag(bool ready) => ready ? "<color=#7CFC7C><b>READY</b></color>" : "<color=#BBBBBB>not ready</color>";

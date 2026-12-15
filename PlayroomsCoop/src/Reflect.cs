@@ -38,9 +38,11 @@ namespace PlayroomsCoop
             return m;
         }
 
+        // before malionaro's changes
+        // public static object Get(object o, string name)
         public static object Get(object o, string name) => o == null ? null : Getter(o.GetType(), name)(o);
 
-        // Compiled once per member: PropertyInfo.GetValue was the biggest cost with hundreds of balls.
+        // getters and setters built once per member
         private static readonly Dictionary<(Type, string), Func<object, object>> _getters = new Dictionary<(Type, string), Func<object, object>>();
         private static readonly Dictionary<(Type, string), Action<object, object>> _setters = new Dictionary<(Type, string), Action<object, object>>();
 
@@ -48,6 +50,10 @@ namespace PlayroomsCoop
 
         private static Func<object, object> Getter(Type t, string name)
         {
+            // before malionaro's changes
+            // if (o == null) return null;
+            // var m = Member(o.GetType(), name) ?? throw new MissingMemberException(o.GetType().Name, name);
+            // return m is PropertyInfo p ? p.GetValue(o) : ((FieldInfo)m).GetValue(o);
             if (_getters.TryGetValue((t, name), out var g)) return g;
             var m = Member(t, name) ?? throw new MissingMemberException(t.Name, name);
             try
@@ -104,6 +110,14 @@ namespace PlayroomsCoop
 
         public static void Set(object o, string name, object value)
         {
+            // before malionaro's changes
+            // var m = Member(o.GetType(), name) ?? throw new MissingMemberException(o.GetType().Name, name);
+            // if (m is PropertyInfo p)
+            // {
+            //     if (p.SetMethod == null) throw new MissingMemberException(o.GetType().Name, name + " (read-only)");
+            //     p.SetValue(o, Coerce(value, p.PropertyType));
+            // }
+            // else ((FieldInfo)m).SetValue(o, Coerce(value, ((FieldInfo)m).FieldType));
             var set = Setter(o.GetType(), name, out var type);
             set(o, Coerce(value, type));
         }
@@ -122,10 +136,12 @@ namespace PlayroomsCoop
         {
             if (o == null) throw new ArgumentNullException(nameof(o), "Call " + name);
             var mi = Pick(o.GetType(), name, args, Inst) ?? throw new MissingMethodException(o.GetType().Name, name);
+            // before malionaro's changes
+            // return mi.Invoke(o, Coerce(mi, args));
             return Invoker(mi)(o, Coerce(mi, args));
         }
 
-        // Compiled once per method, like the getters. Methods with ref or out parameters keep MethodInfo.Invoke, which writes them back.
+        // calls built once per method, ref and out ones stay slow
         private static readonly Dictionary<MethodInfo, Func<object, object[], object>> _invokers = new Dictionary<MethodInfo, Func<object, object[], object>>();
 
         private static Func<object, object[], object> Invoker(MethodInfo mi)
@@ -197,17 +213,25 @@ namespace PlayroomsCoop
         private static object[] Coerce(MethodInfo mi, object[] args)
         {
             if (args == null || args.Length == 0) return args;
+            // before malionaro's changes
+            // var outArgs = (object[])args.Clone();
             var ps = Params(mi);
             object[] outArgs = null;
             for (int i = 0; i < ps.Length; i++)
             {
+                // before malionaro's changes
+                // var pt = ps[i].ParameterType;
                 var pt = ps[i];
                 if (pt.IsByRef) pt = pt.GetElementType();
+                // before malionaro's changes
+                // outArgs[i] = Coerce(outArgs[i], pt);
                 var v = Coerce(args[i], pt);
                 if (ReferenceEquals(v, args[i]) && outArgs == null) continue;
                 outArgs ??= (object[])args.Clone();
                 outArgs[i] = v;
             }
+            // before malionaro's changes
+            // return outArgs;
             return outArgs ?? args;
         }
 

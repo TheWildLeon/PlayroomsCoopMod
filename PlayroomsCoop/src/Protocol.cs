@@ -66,8 +66,17 @@ namespace PlayroomsCoop
         ModCounterResult = 56,
         DevicesHome = 57,
         PitAdd = 58,
-        BallFlights = 59,
-        WaterFx = 60,
+        EventReset = 59,
+        EventResync = 60,
+        EventityState = 61,
+        EventityCaught = 62,
+        EventdropOpened = 63,
+        EventResetShow = 64,
+        EventlureThrown = 65,
+        BallFlights = 66,
+        WaterFx = 67,
+        EventUse = 68,
+        TwitchShared = 69,
     }
 
     internal struct PoseState
@@ -152,7 +161,14 @@ namespace PlayroomsCoop
     {
         public const uint Magic = 0x31435250;
         public const byte HeldBroom = 1, HeldHandVac = 2;
-        public const byte Version = 44;
+        // 42 until the first event, guests need to know an event run from a normal one
+        // public const byte Version = 42;
+        // public const byte Version = 43;
+        // public const byte Version = 44;
+        // public const byte Version = 45;
+        // public const byte Version = 46;
+        // public const byte Version = 47;
+        public const byte Version = 48;
         public const int HeaderSize = 6;
         public const int MaxPacket = 1 << 20;
 

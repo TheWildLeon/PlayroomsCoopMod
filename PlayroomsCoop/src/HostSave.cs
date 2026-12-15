@@ -36,6 +36,56 @@ namespace PlayroomsCoop
         private static bool _sessionActive;
         private static float _outOfWorldSince = -1f;
 
+        // which kind of run the save is, normal or an event run
+        private sealed class RunInfo
+        {
+            public bool IsEvent;
+            public string EventId;
+            public int Mode;
+        }
+
+        private const byte NormalRun = 0;
+        private const byte EventRun = 1;
+        private static RunInfo _incomingRun;
+        private static RunInfo _pendingRun;
+
+        public static void ResendToEveryone()
+        {
+            _sentTo.Clear();
+            _saveRequested = false;
+        }
+
+        public static void ResendTo(ulong peer)
+        {
+            _sentTo.Remove(peer);
+            _saveRequested = false;
+        }
+
+        private static void WriteRunInfo(Writer message)
+        {
+            if (!World.InEventRun())
+            {
+                message.U8(NormalRun);
+                return;
+            }
+            message.U8(EventRun);
+            message.Str(World.ActiveEventId() ?? "");
+            message.I32(World.CurrentGameMode());
+        }
+
+        private static RunInfo ReadRunInfo(Reader reader)
+        {
+            var run = new RunInfo();
+            if (reader.Remaining < 1) return run;
+
+            run.IsEvent = reader.U8() == EventRun;
+            if (!run.IsEvent) return run;
+
+            run.EventId = reader.Str();
+            run.Mode = reader.I32();
+            return run;
+        }
+
         public static void OnConnected()
         {
             _sentTo.Clear(); _requestFor = IntPtr.Zero; _saveRequested = false;
@@ -116,8 +166,13 @@ namespace PlayroomsCoop
                 for (int i = 0; i < chunks; i++) x.Queue.Enqueue(i);
                 _xfers[c] = x;
                 var w = Protocol.W.Begin(Msg.SaveOffer); w.I32(data.Length); w.I32(chunks); w.U32(x.Id);
+                WriteRunInfo(w);
                 w.SendTo(c, SteamNet.SendReliable);
-                Plugin.Log.LogInfo($"[HostSave] sending the host's save to {Net.NameOf(c)} (slot {slot}, {data.Length / 1024} KB in {chunks} parts)");
+                // Plugin.Log.LogInfo($"[HostSave] sending the host's save to {Net.NameOf(c)} (slot {slot}, {data.Length / 1024} KB in {chunks} parts)");
+                // named the event in the log
+                // string runName = World.InEventRun() ? "event run " + World.ActiveEventId() : "normal run";
+                string runName = World.InEventRun() ? "event run" : "normal run";
+                Plugin.Log.LogInfo($"[HostSave] sending the host's save to {Net.NameOf(c)} ({runName}, slot {slot}, {data.Length / 1024} KB in {chunks} parts)");
             }
         }
 
@@ -174,6 +229,7 @@ namespace PlayroomsCoop
             {
                 int size = r.I32(), chunks = r.I32();
                 _inXfer = r.Remaining >= 4 ? r.U32() : 0;
+                _incomingRun = ReadRunInfo(r);
                 if (size <= 0 || size > MaxSave || chunks != (size + ChunkSize - 1) / ChunkSize) { Plugin.Log.LogWarning($"[HostSave] ignored a save offer with a bad size ({size} bytes, {chunks} parts)"); return; }
                 _incoming = new byte[size]; _got = new bool[chunks]; _gotCount = 0;
                 _lastChunkAt = UnityEngine.Time.realtimeSinceStartup;
@@ -194,6 +250,7 @@ namespace PlayroomsCoop
             if (_gotCount == _got.Length)
             {
                 _pendingLoad = _incoming; _incoming = null;
+                _pendingRun = _incomingRun;
                 Plugin.Log.LogInfo("[HostSave] host save received");
             }
         }
@@ -244,7 +301,10 @@ namespace PlayroomsCoop
                 if (_menuSince < 0f) { _menuSince = now; return; }
                 if (now - _menuSince < 1.5f) return;
                 var data = _pendingLoad; _pendingLoad = null; _returnRequested = false;
-                LoadHostCopy(data);
+                // LoadHostCopy(data);
+                var run = _pendingRun ?? new RunInfo();
+                _pendingRun = null;
+                LoadHostCopy(data, run);
                 return;
             }
 
@@ -257,13 +317,74 @@ namespace PlayroomsCoop
             }
         }
 
-        private static void LoadHostCopy(byte[] data)
+        // first version, every save loaded as a normal game, so an event run would load wrong
+        // private static void LoadHostCopy(byte[] data)
+        // {
+        //     try
+        //     {
+        //         var gm = GameManager();
+        //         int slot = 0;
+        //         try { if (gm != null && Convert.ToBoolean(R.Call(gm, "HasAnySave"))) slot = Math.Max(0, Convert.ToInt32(R.Call(gm, "GetContinueSlot"))); } catch { }
+        //         string path = SlotPath(slot);
+        //         if (string.IsNullOrEmpty(path)) throw new Exception("no save path for slot " + slot);
+
+        //         if (Plugin.CheckHostSave.Value)
+        //         {
+        //             object settings = null;
+        //             try { settings = R.CallStatic(Helper, "GetSlotSettings", slot); } catch { }
+        //             string why = SaveGuard.Check(data, settings);
+        //             if (why != null)
+        //             {
+        //                 Plugin.Log.LogError("[HostSave] refused the host's save: " + why);
+        //                 CoopBehaviour.Notify("The host's save was refused (see the log). Your own save is untouched.");
+        //                 return;
+        //             }
+        //         }
+        //         Directory.CreateDirectory(Path.GetDirectoryName(path));
+
+        //         string marker = path + MarkerExt, backup = path + BackupExt;
+        //         if (!File.Exists(marker))
+        //         {
+        //             bool existed = File.Exists(path);
+        //             if (existed) File.Copy(path, backup, true);
+        //             File.WriteAllText(marker, (existed ? "1" : "0") + "\n" + path);
+        //         }
+        //         File.WriteAllBytes(path, data);
+        //         RefreshCache(path);
+        //         GuestLoaded = true;
+        //         Plugin.Log.LogInfo($"[HostSave] your own save is backed up; loading the host's world in slot {slot}");
+        //         CoopBehaviour.Notify("Loading the host's world (your own save is safe)");
+
+        //         object canvas = null;
+        //         foreach (var c in R.FindAll(R.T("TwoPixels.UserInterfaces.MainMenuCanvas"))) { canvas = c; break; }
+        //         try { R.Call(canvas, "StartGame", slot, false, null); }
+        //         catch { R.Call(gm, "ActivateSlot", slot, false, null); }
+        //     }
+        //     catch (Exception e)
+        //     {
+        //         Plugin.Log.LogError("[HostSave] couldn't load the host's save: " + ((e as System.Reflection.TargetInvocationException)?.InnerException ?? e).Message);
+        //         CoopBehaviour.Notify("Couldn't load the host's world. Your own save is untouched.");
+        //         RestoreAll();
+        //     }
+        // }
+
+        private static void LoadHostCopy(byte[] data, RunInfo run)
         {
             try
             {
                 var gm = GameManager();
-                int slot = 0;
-                try { if (gm != null && Convert.ToBoolean(R.Call(gm, "HasAnySave"))) slot = Math.Max(0, Convert.ToInt32(R.Call(gm, "GetContinueSlot"))); } catch { }
+                int ownerSlot = 0;
+                try { if (gm != null && Convert.ToBoolean(R.Call(gm, "HasAnySave"))) ownerSlot = Math.Max(0, Convert.ToInt32(R.Call(gm, "GetContinueSlot"))); } catch { }
+
+                int slot = ownerSlot;
+                object eventDefinition = null;
+                if (run.IsEvent)
+                {
+                    eventDefinition = World.FindEventDefinition(run.EventId);
+                    if (eventDefinition == null) throw new Exception("this copy of the game doesn't have the event " + run.EventId);
+                    slot = Convert.ToInt32(R.Call(eventDefinition, "SaveSlotFor", ownerSlot));
+                }
+
                 string path = SlotPath(slot);
                 if (string.IsNullOrEmpty(path)) throw new Exception("no save path for slot " + slot);
 
@@ -279,18 +400,22 @@ namespace PlayroomsCoop
                         return;
                     }
                 }
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
 
-                string marker = path + MarkerExt, backup = path + BackupExt;
-                if (!File.Exists(marker))
-                {
-                    bool existed = File.Exists(path);
-                    if (existed) File.Copy(path, backup, true);
-                    File.WriteAllText(marker, (existed ? "1" : "0") + "\n" + path);
-                }
-                File.WriteAllBytes(path, data);
-                RefreshCache(path);
+                BackUpAndWrite(path, data);
                 GuestLoaded = true;
+
+                if (run.IsEvent)
+                {
+                    // named the event in the log
+                    // Plugin.Log.LogInfo($"[HostSave] your own event run is backed up; loading the host's event run {run.EventId} in slot {slot}");
+                    Plugin.Log.LogInfo($"[HostSave] your own event run is backed up; loading the host's event run in slot {slot}");
+                    // popped up in game and named event stuff, the log line is enough
+                    // CoopBehaviour.Notify("Loading the host's event (your own saves are safe)");
+                    CoopBehaviour.Notify("Loading the host's world (your own saves are safe)");
+                    R.CallStatic(R.T("TwoPixels.BackroomCleaner.SeasonalEventAccess"), "StartRun", eventDefinition, ownerSlot, false, run.Mode);
+                    return;
+                }
+
                 Plugin.Log.LogInfo($"[HostSave] your own save is backed up; loading the host's world in slot {slot}");
                 CoopBehaviour.Notify("Loading the host's world (your own save is safe)");
 
@@ -305,6 +430,23 @@ namespace PlayroomsCoop
                 CoopBehaviour.Notify("Couldn't load the host's world. Your own save is untouched.");
                 RestoreAll();
             }
+        }
+
+        private static void BackUpAndWrite(string path, byte[] data)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+
+            string marker = path + MarkerExt;
+            string backup = path + BackupExt;
+            if (!File.Exists(marker))
+            {
+                bool existed = File.Exists(path);
+                if (existed) File.Copy(path, backup, true);
+                File.WriteAllText(marker, (existed ? "1" : "0") + "\n" + path);
+            }
+
+            File.WriteAllBytes(path, data);
+            RefreshCache(path);
         }
 
         public static void RestoreAll()

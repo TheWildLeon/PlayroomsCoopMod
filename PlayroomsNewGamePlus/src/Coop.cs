@@ -33,6 +33,21 @@ internal static class Coop
 
     public static bool IsHost { get { Refresh(); return _isHost; } }
 
+    // expanded skills setting from the co-op mod, null when co-op is missing or too old
+    public static bool? ExpandedSkills
+    {
+        get
+        {
+            if (Api == null || R.GetStatic(Api, "ApiVersion") is not int version || version < 3) return null;
+            return Convert.ToBoolean(R.GetStatic(Api, "ExpandedSkills"));
+        }
+        set
+        {
+            if (Api == null || value == null) return;
+            R.SetStatic(Api, "ExpandedSkills", value.Value);
+        }
+    }
+
     public static bool? EveryoneInMenu
     {
         get

@@ -12,6 +12,38 @@ namespace PlayroomsCoop
         [HideFromIl2Cpp]
         private static Color PeerColor(Net.Peer p) => Net.ColorFor(p.Slot, p.Color);
 
+        // floor under the player's feet, nearest of a few rays around the body so a rim still counts
+        private const float FootprintRadius = 0.21f;
+        private const float FloorRayLength = 3f;
+        private const float TooCloseForFloor = 0.35f;
+        private static readonly Vector3[] FootprintOffsets =
+        {
+            new Vector3(0f, 0f, 0f),
+            new Vector3(FootprintRadius, 0f, 0f),
+            new Vector3(-FootprintRadius, 0f, 0f),
+            new Vector3(0f, 0f, FootprintRadius),
+            new Vector3(0f, 0f, -FootprintRadius),
+        };
+
+        private static float FloorBelow(Vector3 eye, Transform body)
+        {
+            Vector3 centre = eye;
+            if (body != null) centre = new Vector3(body.position.x, eye.y, body.position.z);
+
+            float nearest = 1.6f;
+            bool hitAnything = false;
+            foreach (var offset in FootprintOffsets)
+            {
+                Vector3 from = centre + offset;
+                if (!Physics.Raycast(from, Vector3.down, out RaycastHit hit, FloorRayLength, ~0, QueryTriggerInteraction.Ignore)) continue;
+                if (hit.distance < TooCloseForFloor) continue;
+                if (hitAnything && hit.distance >= nearest) continue;
+                nearest = hit.distance;
+                hitAnything = true;
+            }
+            return nearest;
+        }
+
         private void EnsureAvatars()
         {
             if (_local == null || !_local.Alive) _local = new Avatar(Net.Label(Net.MySlot), MyColor, true, GlowValue);
@@ -115,10 +147,11 @@ namespace PlayroomsCoop
             bool air = false;
             if (!detached)
             {
-                float measured = 1.6f;
-                if (Physics.Raycast(pos, Vector3.down, out RaycastHit hit, 3f, ~0, QueryTriggerInteraction.Ignore))
-                    measured = hit.distance;
-                else air = true;
+                // one ray from the camera missed the rim at ledges and desk edges, so the body hung down past them
+                // float measured = 1.6f;
+                // if (Physics.Raycast(pos, Vector3.down, out RaycastHit hit, 3f, ~0, QueryTriggerInteraction.Ignore))
+                //     measured = hit.distance;
+                float measured = FloorBelow(pos, body);
                 if (_local.StandHeight > 0f && measured > _local.StandHeight + 0.2f) air = true;
                 _eyeH = Mathf.Lerp(_eyeH, Mathf.Clamp(measured, 0.45f, 2.4f), 1f - Mathf.Exp(-dt * 10f));
             }

@@ -162,6 +162,7 @@ namespace PlayroomsCoop
         private static void StrayTick(float now)
         {
             if (!InGameWorld() || !StrayBind()) return;
+            TakeFinishedMap();
 
             if (StrayIsIdle() && now < _nextStrayIdleCheck) return;
             _nextStrayIdleCheck = now + StrayIdleCheckEvery;
@@ -199,6 +200,8 @@ namespace PlayroomsCoop
                 BeginStrayPass(only);
                 return;
             }
+            // daily pass is co-op only now, the game unsticks balls itself every morning in solo
+            if (_strayScan.Count == 0 && !_connected) return;
             if (_strayScan.Count == 0)
             {
                 int day = -1;
@@ -293,7 +296,8 @@ namespace PlayroomsCoop
                     var spot = R.At(_gatherSpots, _gatherSpot);
                     if (spot == null || R.Get<bool>(spot, "IsCollected")) continue;
                     if (AlreadyFine(spot)) continue;
-                    _strayScan.Add((roomId, _gatherSpot, spot));
+                    // _strayScan.Add((roomId, _gatherSpot, spot));
+                    _strayScan.Add((roomId, SpotNumber(spot, _gatherSpot), spot));
                 }
 
                 if (_gatherSpot >= _gatherCount) NextGatherRoom();

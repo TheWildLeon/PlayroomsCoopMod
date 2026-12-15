@@ -6,6 +6,8 @@ using Object = UnityEngine.Object;
 
 namespace PlayroomsCoop
 {
+    // before malionaro's changes
+    // internal class Avatar
     internal partial class Avatar
     {
         private const float Radius = 0.283f;
@@ -176,7 +178,7 @@ namespace PlayroomsCoop
             TickBroom(dt);
             TickToolPose(k);
             TickFlash();
-            if (_handVacFx != null && _handVacOn && _handVac != null) _handVacFx.Tick(dt, _sucking, Quaternion.Euler(_pitch, _yaw, 0f) * Vector3.forward);
+            if (_handVacFx != null && _handVacOn && _handVac != null) _handVacFx.Tick(dt, _sucking, Quaternion.Euler(_pitch, _yaw, 0f) * new Vector3(0f, 0f, 1f));
         }
 
         public void SetBroom(bool on) => _broomOn = on;
@@ -187,6 +189,8 @@ namespace PlayroomsCoop
             if (on && _handVac == null && _root != null && Time.realtimeSinceStartup >= _nextHandVacTry)
             {
                 _nextHandVacTry = Time.realtimeSinceStartup + 4.7f;
+                // before malionaro's changes
+                // World.BuildGameHandVac(_root.transform, out _handVac);
                 World.BuildGameHandVac(_root.transform, out _handVac, out _handVacFx);
             }
             if (_handVac != null && _handVac.gameObject.activeSelf != on) _handVac.gameObject.SetActive(on);
@@ -243,6 +247,8 @@ namespace PlayroomsCoop
             if (_root == null || (Math.Abs(c.r - Color.r) < 0.001f && Math.Abs(c.g - Color.g) < 0.001f && Math.Abs(c.b - Color.b) < 0.001f)) return;
             Color = c;
             var mat = Materials.Get(c, glow);
+            // before malionaro's changes
+            // foreach (var t in new[] { _top, _mid, _bottom })
             foreach (var t in new[] { _top, _mid, _bottom, _feet[0], _feet[1], _hands[0], _hands[1] })
             {
                 var r = t != null ? t.gameObject.GetComponent<Renderer>() : null;

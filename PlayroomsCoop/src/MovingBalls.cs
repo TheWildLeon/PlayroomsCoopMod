@@ -41,6 +41,8 @@ namespace PlayroomsCoop
                         if (_moving.ContainsKey(p) || _puppets.ContainsKey(p)) continue;
                         if (_recentPuppet.TryGetValue(p, out float pt) && now - pt < 3f) continue;
                         if (_settleCool.TryGetValue(p, out float sc) && now - sc < 1.5f && Speed2(ball) < 0.01f) continue;
+                        // before malionaro's changes
+                        // if (quiet ? _quietCount >= MaxQuiet : _moving.Count - _quietCount >= MaxMoving) { CapHit(now); continue; }
                         if (!quiet && _moving.Count - _quietCount >= MaxMoving) { CapHit(now); quiet = true; }
                         if (quiet && _quietCount >= MaxQuiet) continue;
                         var room = R.Get(spot, "_room");
@@ -73,8 +75,12 @@ namespace PlayroomsCoop
                     continue;
                 }
                 var pos = ((Component)m.Ball).transform.position;
+                // stopped tracking balls that moved too long, they could stop mid air for the other player
+                // if (!m.Quiet && now - m.Since > MaxLiveTime) { _moving.Remove(p); _settleCool[p] = now; _outMoved.Add((m.Room, m.Idx, pos)); QueueStrayCheck(m.Spot); continue; }
                 if (!m.Quiet && now - m.Since > MaxLiveTime) { m.Quiet = true; _quietCount++; }
-                if (!m.Quiet && Dist(pos, m.LastSent) > 0.01f) { _outLive.Add((m.Room, m.Idx, pos)); m.LastSent = pos; }
+                // sent live updates even when nobody else was near enough to see the ball
+                // if (!m.Quiet && Dist(pos, m.LastSent) > 0.01f) { _outLive.Add((m.Room, m.Idx, pos)); m.LastSent = pos; }
+                if (!m.Quiet && Dist(pos, m.LastSent) > 0.01f && SomeoneElseCanSee(pos)) { _outLive.Add((m.Room, m.Idx, pos)); m.LastSent = pos; }
 
                 float speed2 = 0f;
                 try { speed2 = Convert.ToSingle(R.Get(m.Ball, "SqrVelocityMagnitude")); } catch { }
@@ -87,6 +93,8 @@ namespace PlayroomsCoop
                     m.Anchor = pos; m.AnchorAt = now;
                 }
                 bool far = me2 != null && HDist(pos, me2.Value) > 10f;
+                // before malionaro's changes
+                // if (drifting || far) { _moving.Remove(p); _settleCool[p] = now; _outMoved.Add((m.Room, m.Idx, pos)); QueueStrayCheck(m.Spot); continue; }
                 if (far && !m.Quiet && !drifting) { m.Quiet = true; _quietCount++; continue; }
                 if (drifting || now - m.Since > MaxLiveTime * 3f) { _moving.Remove(p); _settleCool[p] = now; _outMoved.Add((m.Room, m.Idx, pos)); QueueStrayCheck(m.Spot); continue; }
                 if (!activeNow || speed2 < 0.0025f)
@@ -122,15 +130,28 @@ namespace PlayroomsCoop
             }
         }
 
-        // more room than avatars get: a late packet would make the ball stop and jump
-        private const float BallInterpDelay = 0.16f;
+        // extra wait so late packets don't make balls jump
+        private const float BallInterpDelay = 0.165f;
         private const int ScanBudget = 400;
         private static int _scanCursor;
         private const int MaxMoving = 200, MaxQuiet = 5000, MaxGlides = 150;
         private const float GlideTime = 0.4f, MaxLiveTime = 10.45f, MaxPuppetTime = 12.3f, MuteTime = 6.15f;
+        // before malionaro's changes
+        // private const int PuppetDrawBudget = 60, LiveBatch = 58;
         private const int PuppetDrawBudget = 160, LiveBatch = 58;
         private static int _puppetCursor;
         private static long _puppetFrame;
+
+        // only bother sending a ball's flight if another player is close enough to see it
+        private static bool SomeoneElseCanSee(Vector3 pos)
+        {
+            foreach (var peer in Net.Peers.Values)
+            {
+                if (!peer.InWorld || !peer.Head.HasValue) continue;
+                if (Dist(pos, peer.Head.Value) <= FarBallRange) return true;
+            }
+            return false;
+        }
 
         // balls other people move far from us skip the animation and just land
         private const float FarBallRange = 21.7f;
@@ -151,6 +172,8 @@ namespace PlayroomsCoop
             if (_puppets.ContainsKey(p) || _moving.ContainsKey(p)) return false;
             var pp = MakePuppet(spot, from);
             if (pp == null) return false;
+            // before malionaro's changes
+            // float rt = now - InterpDelay;
             float rt = now - BallInterpDelay;
             pp.Samples.Add((rt, from));
             pp.Samples.Add((rt + GlideTime * 0.5f, Vector3.Lerp(from, to, 0.8f)));
@@ -205,6 +228,8 @@ namespace PlayroomsCoop
         {
             if (now - _lastCapLog < 10f) return;
             _lastCapLog = now;
+            // before malionaro's changes
+            // Plugin.Log.LogInfo($"[Balls] moving ball limit reached ({MaxMoving})");
             Plugin.Log.LogInfo($"[Balls] over {MaxMoving} moving balls: the rest only send where they stop");
         }
 
@@ -275,6 +300,8 @@ namespace PlayroomsCoop
         private static void TickPuppets(float now, float dt)
         {
             if (_puppets.Count == 0) return;
+            // before malionaro's changes
+            // float renderT = now - InterpDelay;
             float renderT = now - BallInterpDelay;
             _puppetKeys.Clear();
             _puppetKeys.AddRange(_puppets.Keys);
@@ -354,6 +381,13 @@ namespace PlayroomsCoop
 
         private static void InvalidateDraw(object ball)
         {
+            // before malionaro's changes
+            // try
+            // {
+            //     if (_invalidateDraw == null || _invalidateDraw.DeclaringType == null || !_invalidateDraw.DeclaringType.IsInstanceOfType(ball))
+            //         _invalidateDraw = ball.GetType().GetMethod("InvalidateDrawMatrix", Type.EmptyTypes);
+            //     _invalidateDraw?.Invoke(ball, null);
+            // }
             try { R.Call(ball, "InvalidateDrawMatrix"); }
             catch { }
         }

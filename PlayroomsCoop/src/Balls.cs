@@ -6,6 +6,9 @@ namespace PlayroomsCoop
 {
     internal static partial class World
     {
+        // pickup counts for the event progress line, to see which way pickups get lost
+        private static int _pickupsSent, _pickupsReceived, _pickupsApplied, _pickupsAlreadyHere, _pickupsNoSpot;
+
         private static void ProcessPendingTakes(int budget)
         {
             while (budget-- > 0 && _pendingTakes.Count > 0)
@@ -30,10 +33,22 @@ namespace PlayroomsCoop
 
         private static void ApplyTake(object room, int idx)
         {
-            var spots = R.Get(room, "_ballSpots");
-            if (idx < 0 || idx >= R.Count(spots)) return;
-            var spot = R.At(spots, idx);
-            if (spot == null || R.Get<bool>(spot, "IsCollected")) return;
+            // var spots = R.Get(room, "_ballSpots");
+            // if (idx < 0 || idx >= R.Count(spots)) return;
+            // var spot = R.At(spots, idx);
+            var spot = SpotByNumber(room, idx);
+            // if (spot == null || R.Get<bool>(spot, "IsCollected")) return;
+            if (spot == null)
+            {
+                _pickupsNoSpot++;
+                return;
+            }
+            if (R.Get<bool>(spot, "IsCollected"))
+            {
+                _pickupsAlreadyHere++;
+                return;
+            }
+            _pickupsApplied++;
 
             DropPuppet(spot);
             var bs = _ballService;
@@ -70,6 +85,7 @@ namespace PlayroomsCoop
         {
             if (_outTaken.Count > 0)
             {
+                _pickupsSent += _outTaken.Count;
                 for (int start = 0; start < _outTaken.Count; start += 2000)
                 {
                     int n = Math.Min(2000, _outTaken.Count - start);
@@ -155,12 +171,27 @@ namespace PlayroomsCoop
                 int bytes = (n + 7) / 8;
                 if (bits.Length < bytes) bits = new byte[bytes];
                 Array.Clear(bits, 0, bytes);
+                // for (int i = 0; i < n; i++)
+                // {
+                //     var s = R.At(spots, i);
+                //     if (s != null && R.Get<bool>(s, "IsCollected")) { bits[i >> 3] |= (byte)(1 << (i & 7)); collected++; }
+                // }
+                // w.Str(kv.Key); w.I32(n); w.Bytes(bits, bytes);
+                int highest = n - 1;
+                for (int i = 0; i < n; i++) highest = Math.Max(highest, SpotNumber(R.At(spots, i), i));
+                int numbers = highest + 1;
+                bytes = (numbers + 7) / 8;
+                if (bits.Length < bytes) bits = new byte[bytes];
+                Array.Clear(bits, 0, bytes);
                 for (int i = 0; i < n; i++)
                 {
                     var s = R.At(spots, i);
-                    if (s != null && R.Get<bool>(s, "IsCollected")) { bits[i >> 3] |= (byte)(1 << (i & 7)); collected++; }
+                    if (s == null || !R.Get<bool>(s, "IsCollected")) continue;
+                    int number = SpotNumber(s, i);
+                    bits[number >> 3] |= (byte)(1 << (number & 7));
+                    collected++;
                 }
-                w.Str(kv.Key); w.I32(n); w.Bytes(bits, bytes);
+                w.Str(kv.Key); w.I32(numbers); w.Bytes(bits, bytes);
             }
             w.U16((ushort)_pits.Count);
             foreach (var kv in _pits) { w.Str(kv.Key); w.I32(R.Get<int>(kv.Value, "BallAmount")); }
@@ -175,9 +206,10 @@ namespace PlayroomsCoop
                 RefreshWorld(Time.realtimeSinceStartup);
                 if (!_rooms.TryGetValue(roomId, out room)) return null;
             }
-            var spots = R.Get(room, "_ballSpots");
-            if (idx < 0 || idx >= R.Count(spots)) return null;
-            return R.At(spots, idx);
+            // var spots = R.Get(room, "_ballSpots");
+            // if (idx < 0 || idx >= R.Count(spots)) return null;
+            // return R.At(spots, idx);
+            return SpotByNumber(room, idx);
         }
 
         private static bool SafeBool(object o, string member)
@@ -192,9 +224,10 @@ namespace PlayroomsCoop
                 RefreshWorld(Time.realtimeSinceStartup);
                 if (!_rooms.TryGetValue(roomId, out room)) return;
             }
-            var spots = R.Get(room, "_ballSpots");
-            if (idx < 0 || idx >= R.Count(spots)) return;
-            var spot = R.At(spots, idx);
+            // var spots = R.Get(room, "_ballSpots");
+            // if (idx < 0 || idx >= R.Count(spots)) return;
+            // var spot = R.At(spots, idx);
+            var spot = SpotByNumber(room, idx);
             if (spot == null) return;
             DropPuppet(spot);
             var bs = _ballService;

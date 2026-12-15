@@ -87,7 +87,9 @@ namespace PlayroomsCoop
             _outSweep.Clear();
         }
 
-        internal static bool LocalSweeping(float now) => _connected && now - _lastLocalSweep < 0.4f;
+        // counted any sweep call, the eventarea runs it with no broom in hand
+        // internal static bool LocalSweeping(float now) => _connected && now - _lastLocalSweep < 0.4f;
+        internal static bool LocalSweeping(float now) => _connected && now - _lastLocalSweep < 0.4f && HoldingBroom(now);
 
         private static bool LocalSweepNear(Vector3 p, float now)
         {

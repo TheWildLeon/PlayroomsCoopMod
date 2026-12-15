@@ -422,7 +422,9 @@ namespace PlayroomsCoop
                     _pendCloseAt = now;
                     bool night = false;
                     try { night = Convert.ToBoolean(R.Call(term, "IsNight")); } catch { }
-                    if (endsNight && night)
+                    // closing the computer ends a normal night, not an event night
+                    // if (endsNight && night)
+                    if (endsNight && night && !InEventRun())
                     {
                         _pendClosedEndsNight = true;
                         try { R.Call(term, "CloseAndEndNight"); } catch (Exception e) { Plugin.Log.LogWarning("[Day] close-and-end-night failed: " + e.Message); _pendClosedEndsNight = false; }
@@ -446,8 +448,12 @@ namespace PlayroomsCoop
             {
                 if (!_pendClosedEndsNight)
                 {
-                    bool done = false;
-                    if (bed != null) { try { R.Call(bed, "OnTerminalClosed", true); done = true; } catch { } }
+                    // only knew the bed and the computer, the event night has its own ending
+                    // bool done = false;
+                    // if (bed != null) { try { R.Call(bed, "OnTerminalClosed", true); done = true; } catch { } }
+                    bool done = EndEventNightHere();
+                    if (done) FollowNightEnder(_pendFrom);
+                    if (!done && bed != null) { try { R.Call(bed, "OnTerminalClosed", true); done = true; } catch { } }
                     if (!done) R.Call(dts, "WakeUp");
                 }
                 Plugin.Log.LogInfo($"{Net.NameOf(_pendFrom)} clicked Lights out: starting day {_pendDay} here too");

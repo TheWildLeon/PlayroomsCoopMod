@@ -209,7 +209,9 @@ namespace PlayroomsCoop
                 Plugin.Log.LogInfo($"Another player's upgrade applied: {skillId} -> level {now}");
             }
             _lastLevels = LiveLevels(ss);
-            if (notify) CoopBehaviour.Notify($"{SteamNet.Plain(Net.NameOf(Net.Sender))} bought: {SteamNet.Plain(Pretty(skillId))}");
+            // showed event upgrade names in game too, the log line above is enough there
+            // if (notify) CoopBehaviour.Notify($"{SteamNet.Plain(Net.NameOf(Net.Sender))} bought: {SteamNet.Plain(Pretty(skillId))}");
+            if (notify && !World.InEventRun()) CoopBehaviour.Notify($"{SteamNet.Plain(Net.NameOf(Net.Sender))} bought: {SteamNet.Plain(Pretty(skillId))}");
             RefreshWindows();
         }
 
@@ -244,7 +246,9 @@ namespace PlayroomsCoop
             _lastPurchases[key] = Convert.ToInt32(R.Get(item, "PurchasedCount"));
             string name = key;
             try { name = R.Get<string>(item, "ItemName") ?? key; } catch { }
-            if (notify) CoopBehaviour.Notify($"{SteamNet.Plain(Net.NameOf(Net.Sender))} bought: {SteamNet.Plain(name)}");
+            // showed event shop item names in game too, the log line above is enough there
+            // if (notify) CoopBehaviour.Notify($"{SteamNet.Plain(Net.NameOf(Net.Sender))} bought: {SteamNet.Plain(name)}");
+            if (notify && !World.InEventRun()) CoopBehaviour.Notify($"{SteamNet.Plain(Net.NameOf(Net.Sender))} bought: {SteamNet.Plain(name)}");
             RefreshWindows();
         }
 

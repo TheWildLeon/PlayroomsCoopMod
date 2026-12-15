@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace PlayroomsCoop
 {
-    // Balls that fly into a player's hands, a tool, a device or a pit are drawn by the game only where they were launched. Show them to everyone.
+    // ball flights everyone can see
     internal static partial class World
     {
         private enum FlightKind : byte { ToCamera, ToTarget, Intake, ArcFromView, ArcFrom, Drop }
@@ -37,12 +37,15 @@ namespace PlayroomsCoop
             R.Patch(t, "LaunchToCamera", 4, typeof(Hooks), null, nameof(Hooks.FlightToCameraPostfix));
             R.Patch(t, "LaunchToTarget", 7, typeof(Hooks), null, nameof(Hooks.FlightToTargetPostfix));
             R.Patch(t, "LaunchIntake", 7, typeof(Hooks), null, nameof(Hooks.FlightIntakePostfix));
-            R.Patch(t, "LaunchArcFromView", 9, typeof(Hooks), null, nameof(Hooks.FlightFromViewPostfix));
+            // wrong parameter counts, so these two never hooked
+            // R.Patch(t, "LaunchArcFromView", 9, typeof(Hooks), null, nameof(Hooks.FlightFromViewPostfix));
+            R.Patch(t, "LaunchArcFromView", 10, typeof(Hooks), null, nameof(Hooks.FlightFromViewPostfix));
             R.Patch(t, "LaunchArcFrom", 7, typeof(Hooks), null, nameof(Hooks.FlightArcPostfix));
-            R.Patch(t, "LaunchDrop", 7, typeof(Hooks), null, nameof(Hooks.FlightDropPostfix));
+            // R.Patch(t, "LaunchDrop", 7, typeof(Hooks), null, nameof(Hooks.FlightDropPostfix));
+            R.Patch(t, "LaunchDrop", 8, typeof(Hooks), null, nameof(Hooks.FlightDropPostfix));
         }
 
-        // _applying: the launch is the result of another player's message, they already see their own.
+        // _applying: the launch is the result of another player's message, they already see their own
         private static void QueueFlight(in BallFlight f)
         {
             if (!_connected || _showingFlight || _applying || !Flights.Enabled || _outFlights.Count >= MaxQueuedFlights) return;
@@ -121,7 +124,7 @@ namespace PlayroomsCoop
 
         private static void ShowFlight(object system, in BallFlight f)
         {
-            // the sender's camera is their avatar's head here
+            // their camera is their avatar's head
             var head = Net.HeadOf(f.From);
             Vector3 hand = (head ?? (f.Kind == FlightKind.ArcFromView ? f.End : f.Start)) + new Vector3(0f, -0.45f, 0f);
             switch (f.Kind)
@@ -142,7 +145,8 @@ namespace PlayroomsCoop
                     R.Call(system, "LaunchArcFrom", f.Start, f.End, f.Color, f.Scale, f.Duration, f.A, null);
                     break;
                 case FlightKind.Drop:
-                    R.Call(system, "LaunchDrop", f.Start, f.End, f.Color, f.Scale, f.Duration, f.A, null);
+                    // R.Call(system, "LaunchDrop", f.Start, f.End, f.Color, f.Scale, f.Duration, f.A, null);
+                    R.Call(system, "LaunchDrop", f.Start, f.End, f.Color, f.Scale, f.Duration, f.A, null, f.B);
                     break;
             }
         }

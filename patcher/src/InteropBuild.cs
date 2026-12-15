@@ -2,12 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using BepInEx;
 using BepInEx.Logging;
+using BepInEx.Unity.Common;
 using Il2CppInterop.Common;
 using Il2CppInterop.Generator;
 using Il2CppInterop.Generator.Runners;
@@ -99,9 +102,31 @@ namespace PlayroomsPatcher
             log.LogMessage($"Interop assemblies ready ({total.Elapsed.TotalSeconds:F1}s)");
         }
 
+        // first version, only asked bepinex for the exact unity version, menus broke when that pack wasnt on the server yet
+        // private static void EnsureUnityLibs(ManualLogSource log)
+        // {
+        //     if (Directory.Exists(UnityLibsDir) && Directory.EnumerateFiles(UnityLibsDir, "*.dll").Any()) return;
+        //     try
+        //     {
+        //         log.LogInfo("Unity base libraries missing, asking BepInEx to fetch them");
+        //         Manager?.GetMethod("DownloadUnityAssemblies", BindingFlags.Static | BindingFlags.NonPublic)?.Invoke(null, null);
+        //     }
+        //     catch (Exception e)
+        //     {
+        //         log.LogWarning("Couldn't get Unity's base libraries: " + (e.InnerException ?? e).Message +
+        //                        ". Interop will be built without them; some mods may hit MissingMethodException.");
+        //     }
+        // }
+
+        // unity's base libraries, or the closest pack if the exact one isnt out yet
+        private const string LibrariesUrl = "https://unity.bepinex.dev/libraries/{0}.zip";
+        private const int FurthestBuildBack = 15;
+        private const float DownloadTimeoutSeconds = 17.35f;
+
         private static void EnsureUnityLibs(ManualLogSource log)
         {
-            if (Directory.Exists(UnityLibsDir) && Directory.EnumerateFiles(UnityLibsDir, "*.dll").Any()) return;
+            if (HasUnityLibs()) return;
+
             try
             {
                 log.LogInfo("Unity base libraries missing, asking BepInEx to fetch them");
@@ -109,8 +134,113 @@ namespace PlayroomsPatcher
             }
             catch (Exception e)
             {
-                log.LogWarning("Couldn't get Unity's base libraries: " + (e.InnerException ?? e).Message +
-                               ". Interop will be built without them; some mods may hit MissingMethodException.");
+                log.LogWarning("BepInEx couldn't get Unity's base libraries for this version: " + (e.InnerException ?? e).Message);
+            }
+            if (HasUnityLibs()) return;
+
+            string usedVersion = UseNearestLibs(log);
+            if (usedVersion != null)
+            {
+                log.LogWarning($"Using Unity {usedVersion} base libraries instead, the closest pack available for Unity {UnityInfo.Version}");
+                return;
+            }
+
+            log.LogWarning("Couldn't get any Unity base libraries. Interop will be built without them; some mods may hit MissingMethodException.");
+        }
+
+        private static bool HasUnityLibs()
+        {
+            if (!Directory.Exists(UnityLibsDir)) return false;
+            return Directory.EnumerateFiles(UnityLibsDir, "*.dll").Any();
+        }
+
+        private static string UseNearestLibs(ManualLogSource log)
+        {
+            var current = UnityInfo.Version;
+            string family = $"{current.Major}.{current.Minor}.";
+            Directory.CreateDirectory(UnityLibsDir);
+
+            string localZip = NearestLocalPack(family, current.Build);
+            if (localZip != null && TryExtract(log, localZip)) return Path.GetFileNameWithoutExtension(localZip);
+
+            int lowestBuild = Math.Max(0, current.Build - FurthestBuildBack);
+            for (int build = current.Build - 1; build >= lowestBuild; build--)
+            {
+                string version = family + build;
+                string zipPath = Path.Combine(UnityLibsDir, version + ".zip");
+                if (!TryDownload(log, version, zipPath)) continue;
+                if (TryExtract(log, zipPath)) return version;
+            }
+            return null;
+        }
+
+        private static string NearestLocalPack(string family, int currentBuild)
+        {
+            string best = null;
+            int bestGap = int.MaxValue;
+            foreach (var zip in Directory.EnumerateFiles(UnityLibsDir, family + "*.zip"))
+            {
+                string buildText = Path.GetFileNameWithoutExtension(zip).Substring(family.Length);
+                if (!int.TryParse(buildText, out int build)) continue;
+
+                int gap = Math.Abs(currentBuild - build);
+                if (gap >= bestGap) continue;
+                best = zip;
+                bestGap = gap;
+            }
+            return best;
+        }
+
+        private static bool TryDownload(ManualLogSource log, string version, string zipPath)
+        {
+            string url = string.Format(LibrariesUrl, version);
+            string partPath = zipPath + ".part";
+            try
+            {
+                float timeout = DownloadTimeoutSeconds;
+                using var client = new HttpClient();
+                client.Timeout = TimeSpan.FromSeconds(timeout);
+
+                using var response = client.GetAsync(url).GetAwaiter().GetResult();
+                if (!response.IsSuccessStatusCode) return false;
+
+                using (var file = File.Create(partPath))
+                {
+                    response.Content.CopyToAsync(file).GetAwaiter().GetResult();
+                }
+                if (File.Exists(zipPath)) File.Delete(zipPath);
+                File.Move(partPath, zipPath);
+
+                log.LogInfo($"Downloaded Unity {version} base libraries");
+                return true;
+            }
+            catch (Exception e)
+            {
+                log.LogWarning($"Couldn't download Unity {version} base libraries: {e.Message}");
+                if (File.Exists(partPath)) File.Delete(partPath);
+                return false;
+            }
+        }
+
+        private static bool TryExtract(ManualLogSource log, string zipPath)
+        {
+            try
+            {
+                foreach (var oldDll in Directory.EnumerateFiles(UnityLibsDir, "*.dll").ToList()) File.Delete(oldDll);
+
+                using var archive = ZipFile.OpenRead(zipPath);
+                foreach (var entry in archive.Entries)
+                {
+                    if (string.IsNullOrEmpty(entry.Name)) continue;
+                    string target = Path.Combine(UnityLibsDir, entry.Name);
+                    entry.ExtractToFile(target, true);
+                }
+                return HasUnityLibs();
+            }
+            catch (Exception e)
+            {
+                log.LogWarning($"Couldn't unpack {Path.GetFileName(zipPath)}: {e.Message}");
+                return false;
             }
         }
 

@@ -17,10 +17,13 @@ internal static class MenuButton
     private static float _iconW, _iconY, _iconZ, _scale;
     private static float _nextCheck, _waitingSince = -1f;
     private static bool _failed;
+    private static bool _waitedTooLong;
 
     public static bool Showing => _button != null && _button.activeInHierarchy;
 
-    public static bool UseFallback => _failed || !Plugin.MainMenuButton.Value;
+    // gave up for good after 8 s, a slow menu (lyra's) never got the button
+    // public static bool UseFallback => _failed || !Plugin.MainMenuButton.Value;
+    public static bool UseFallback => _failed || !Plugin.MainMenuButton.Value || (_waitedTooLong && _button == null);
 
     // Tick
     public static void Tick()
@@ -35,7 +38,12 @@ internal static class MenuButton
             {
                 if (!Ui.HasSlots || !Game.MainMenuShowing()) { _waitingSince = -1f; return; }
                 if (_waitingSince < 0f) _waitingSince = now;
-                if (now - _waitingSince > 8f) throw new Exception("the main menu buttons weren't found");
+                // if (now - _waitingSince > 8f) throw new Exception("the main menu buttons weren't found");
+                if (now - _waitingSince > 8f && !_waitedTooLong)
+                {
+                    _waitedTooLong = true;
+                    Plugin.Log.LogInfo((object)"The main menu buttons aren't there yet: showing the top right NG+ button meanwhile, still trying");
+                }
                 var canvas = R.FindFirst(MainMenuCanvasT);
                 var view = canvas != null ? R.Get(canvas, "_view") : null;
                 if (view == null) return;

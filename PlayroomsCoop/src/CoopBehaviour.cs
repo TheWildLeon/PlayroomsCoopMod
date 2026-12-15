@@ -10,6 +10,7 @@ namespace PlayroomsCoop
     {
         public CoopBehaviour(IntPtr ptr) : base(ptr) { _instance = this; }
         private static CoopBehaviour _instance;
+        internal static CoopBehaviour Current => _instance;
 
         internal static bool ApiConnected => _instance != null && _instance._connected;
         internal static bool ApiIsHost => ApiConnected && _instance._role == Role.Host;
@@ -72,6 +73,9 @@ namespace PlayroomsCoop
         private readonly Dictionary<ulong, (float time, bool open)> _beacons = new Dictionary<ulong, (float, bool)>();
         private readonly Dictionary<ulong, (float time, byte version)> _modSeen = new Dictionary<ulong, (float, byte)>();
         private float _lastModHello, _steamReadyAt = -1f;
+
+        // friends steam doesn't show as in playrooms can still reach us, their game status lags or is hidden sometimes
+        private List<ulong> _allFriendIds = new List<ulong>();
 
         private Avatar _local;
         private readonly Dictionary<ulong, Avatar> _avatars = new Dictionary<ulong, Avatar>();
@@ -145,6 +149,7 @@ namespace PlayroomsCoop
             {
                 _lastFriendRefresh = now;
                 _friends = SteamNet.GetFriendsInThisGame();
+                _allFriendIds = SteamNet.GetAllFriendIds();
                 _friends.Sort((a, b) =>
                 {
                     int ra = FriendRank(a.Id), rb = FriendRank(b.Id);
@@ -155,6 +160,7 @@ namespace PlayroomsCoop
             {
                 _lastAccept = now;
                 foreach (var f in _friends) SteamNet.Accept(f.Id);
+                foreach (var friendId in _allFriendIds) SteamNet.Accept(friendId);
                 if (_joinTarget != 0) SteamNet.Accept(_joinTarget);
                 foreach (var id in Net.Peers.Keys) SteamNet.Accept(id);
                 NetCheck.Tick(_friends);
@@ -371,6 +377,8 @@ namespace PlayroomsCoop
                     var av = AvatarFor(peer);
                     if (peer.InWorld != s.InWorld) Plugin.Log.LogInfo($"[Avatars] {peer.Name} {(s.InWorld ? "is in the world" : "left the world (menu or loading)")}");
                     peer.InWorld = s.InWorld;
+                    // before malionaro's changes
+                    // if (s.InWorld) { av.SetTarget(s); av.SetBroom((s.Sweeping || s.Tool == Protocol.HeldBroom) && Plugin.ShowBroom.Value); av.SetHandVac(s.Tool == Protocol.HeldHandVac && Plugin.ShowBroom.Value); }
                     if (s.InWorld) { av.SetTarget(s); av.SetAnim(s); av.SetBroom((s.Sweeping || s.Tool == Protocol.HeldBroom) && Plugin.ShowBroom.Value); av.SetHandVac(s.Tool == Protocol.HeldHandVac && Plugin.ShowBroom.Value); }
                     else av.SetVisible(false);
                     break;
@@ -447,6 +455,7 @@ namespace PlayroomsCoop
             w.U8((byte)(Net.Peers.Count + 1));
             w.U64(Net.Me); w.U8(0); w.U8(_meReady ? (byte)1 : (byte)0); w.U8(ColorByte(Net.MyColor)); w.Str(SteamNet.MyName);
             foreach (var p in Net.Peers.Values) { w.U64(p.Id); w.U8((byte)p.Slot); w.U8(p.Ready ? (byte)1 : (byte)0); w.U8(ColorByte(p.Color)); w.Str(p.Name); }
+            w.U8(Plugin.ExpandedSkills.Value ? (byte)1 : (byte)0);
             w.SendAll(SteamNet.SendReliable);
             RefreshAvatarColors();
         }
@@ -476,6 +485,14 @@ namespace PlayroomsCoop
                 if (id != Net.HostId && p.LastRecv < now - PeerTimeout) p.LastRecv = now;
             }
             foreach (var id in new List<ulong>(Net.Peers.Keys)) if (!seen.Contains(id)) RemovePeer(id, false);
+
+            // expanded skills, guests follow the host
+            if (r.Remaining > 0)
+            {
+                bool hostExpanded = r.U8() == 1;
+                if (hostExpanded != World.HostExpandedSkills) Plugin.Log.LogInfo($"[Extra levels] the host has expanded skills {(hostExpanded ? "on" : "off")}");
+                World.HostExpandedSkills = hostExpanded;
+            }
             if (added && _worldStarted) World.OnPeerJoined();
             if (playing && !_playing)
             {

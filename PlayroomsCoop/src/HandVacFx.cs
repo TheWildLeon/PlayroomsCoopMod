@@ -1,52 +1,86 @@
 using System;
-using TwoPixels.Player;
 using UnityEngine;
 
 namespace PlayroomsCoop
 {
-    // The spinning balls in the tank, the air lines and the dust of another player's hand vacuum, run by the game's own effect classes.
+    // other players' hand vacuum, the spinning tank balls, air lines and dust, run by the game's own effect code
     internal sealed class HandVacFx
     {
+        private const string PlayerNs = "TwoPixels.Player.";
+        private const float LinesFadeAfter = 2.05f;
+
         public static float Upgrade;
-        public static bool Dark = true, Ticking;
+        public static bool Dark = true;
+        public static bool Ticking;
         private static bool _broken;
 
-        private HandVacuumCyclone _cyclone;
-        private HandVacuumAirLines _air;
-        private HandVacuumDust _dust;
+        private object _cyclone;
+        private object _air;
+        private object _dust;
         private Transform _nozzle;
-        private float _range, _angle, _rate, _idle;
+        private float _range;
+        private float _angle;
+        private float _rate;
+        private float _idle;
 
         public static HandVacFx Create(object localHandVac, Transform holder, Transform cyclone, Transform nozzle)
         {
             if (_broken || localHandVac == null) return null;
-            try { return Build(localHandVac, holder, cyclone, nozzle); }
+            try
+            {
+                return Build(localHandVac, holder, cyclone, nozzle);
+            }
             catch (Exception e)
             {
                 _broken = true;
-                Plugin.Log.LogWarning("[Tools] hand vacuum effects are off: " + ((e as System.Reflection.TargetInvocationException)?.InnerException ?? e).Message);
+                var inner = (e as System.Reflection.TargetInvocationException)?.InnerException ?? e;
+                Plugin.Log.LogWarning("[Tools] hand vacuum effects are off: " + inner.Message);
                 return null;
             }
         }
 
         private static HandVacFx Build(object local, Transform holder, Transform cyclone, Transform nozzle)
         {
-            var hv = new HandVacuumBehaviour(R.Ptr(local));
-            var src = hv.HandVacuumBehaviourData;
-            var data = new HandVacuumBehaviourData();
-            foreach (var p in typeof(HandVacuumBehaviourData).GetProperties())
-                if (p.DeclaringType == typeof(HandVacuumBehaviourData) && p.CanRead && p.CanWrite && p.GetIndexParameters().Length == 0)
-                    p.SetValue(data, p.GetValue(src));
-            data.CycloneRoot = cyclone; data.Nozzle = nozzle; data.ToolVisualTransform = holder;
+            var handVac = Activator.CreateInstance(R.T(PlayerNs + "HandVacuumBehaviour"), R.Ptr(local));
+            var data = CopyOfToolData(R.Get(handVac, "HandVacuumBehaviourData"));
+            R.Set(data, "CycloneRoot", cyclone);
+            R.Set(data, "Nozzle", nozzle);
+            R.Set(data, "ToolVisualTransform", holder);
 
-            var fx = new HandVacFx { _nozzle = nozzle, _range = hv.Range, _angle = hv.ConeAngle, _rate = hv.SuctionRate };
-            fx._cyclone = new HandVacuumCyclone(data, hv._ballService);
-            if (fx._cyclone._balls == null || fx._cyclone._balls.Count == 0) fx._cyclone.Build();
-            fx._air = new HandVacuumAirLines(data);
-            fx._dust = new HandVacuumDust(data, hv._dust._mesh);
-            // the local tool may sit on a first-person layer
-            foreach (var t in cyclone.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = holder.gameObject.layer;
+            var fx = new HandVacFx();
+            fx._nozzle = nozzle;
+            fx._range = Convert.ToSingle(R.Get(handVac, "Range"));
+            fx._angle = Convert.ToSingle(R.Get(handVac, "ConeAngle"));
+            fx._rate = Convert.ToSingle(R.Get(handVac, "SuctionRate"));
+
+            var ballService = R.Get(handVac, "_ballService");
+            fx._cyclone = Activator.CreateInstance(R.T(PlayerNs + "HandVacuumCyclone"), data, ballService);
+            var tankBalls = R.Get(fx._cyclone, "_balls");
+            if (tankBalls == null || Convert.ToInt32(R.Get(tankBalls, "Count")) == 0) R.Call(fx._cyclone, "Build");
+
+            fx._air = Activator.CreateInstance(R.T(PlayerNs + "HandVacuumAirLines"), data);
+            var dustMesh = R.Get(R.Get(handVac, "_dust"), "_mesh");
+            fx._dust = Activator.CreateInstance(R.T(PlayerNs + "HandVacuumDust"), data, dustMesh);
+
+            // the local tool sits on a first person layer
+            foreach (var part in cyclone.GetComponentsInChildren<Transform>(true))
+            {
+                part.gameObject.layer = holder.gameObject.layer;
+            }
             return fx;
+        }
+
+        private static object CopyOfToolData(object original)
+        {
+            var dataType = R.T(PlayerNs + "HandVacuumBehaviourData");
+            var copy = Activator.CreateInstance(dataType);
+            foreach (var property in dataType.GetProperties())
+            {
+                if (property.DeclaringType != dataType || !property.CanRead || !property.CanWrite) continue;
+                if (property.GetIndexParameters().Length != 0) continue;
+                property.SetValue(copy, property.GetValue(original));
+            }
+            return copy;
         }
 
         public void Tick(float dt, bool sucking, Vector3 look)
@@ -55,20 +89,27 @@ namespace PlayroomsCoop
             Ticking = true;
             try
             {
-                _cyclone.Tick(dt, sucking, _rate);
-                if (_idle > 2f) return; // lines and dust have faded out
-                var n = _nozzle.position;
-                var cone = HandVacuumFlow.Build(n, n + look * _range, _range, _angle);
-                var cam = Camera.main;
-                _air.Tick(dt, sucking, Upgrade, ref cone, Dark, cam != null ? cam.transform.position : n);
-                _dust.Tick(dt, sucking, Upgrade, ref cone, Dark);
+                R.Call(_cyclone, "Tick", dt, sucking, _rate);
+                if (_idle > LinesFadeAfter) return;
+
+                var nozzleAt = _nozzle.position;
+                var cone = R.CallStatic(R.T(PlayerNs + "HandVacuumFlow"), "Build", nozzleAt, nozzleAt + look * _range, _range, _angle);
+                var camera = Camera.main;
+                var cameraAt = camera != null ? camera.transform.position : nozzleAt;
+                R.Call(_air, "Tick", dt, sucking, Upgrade, cone, Dark, cameraAt);
+                R.Call(_dust, "Tick", dt, sucking, Upgrade, cone, Dark);
             }
             finally { Ticking = false; }
         }
 
         public void Dispose()
         {
-            try { _air?.Dispose(); _cyclone?.Dispose(); } catch { }
+            try
+            {
+                if (_air != null) R.Call(_air, "Dispose");
+                if (_cyclone != null) R.Call(_cyclone, "Dispose");
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("[Tools] hand vacuum effects cleanup: " + e.Message); }
         }
     }
 }

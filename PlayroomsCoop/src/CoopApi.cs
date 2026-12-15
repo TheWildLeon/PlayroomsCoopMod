@@ -6,7 +6,15 @@ namespace PlayroomsCoop
 {
     public static class CoopApi
     {
-        public const int ApiVersion = 2;
+        // public const int ApiVersion = 2;
+        public const int ApiVersion = 3;
+
+        // expanded skills, for the NG+ checkbox
+        public static bool ExpandedSkills
+        {
+            get => Plugin.ExpandedSkills.Value;
+            set => Plugin.ExpandedSkills.Value = value;
+        }
 
         public static bool Connected => CoopBehaviour.ApiConnected;
         public static bool IsHost => CoopBehaviour.ApiIsHost;

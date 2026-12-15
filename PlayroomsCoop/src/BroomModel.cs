@@ -70,6 +70,8 @@ namespace PlayroomsCoop
             }
         }
 
+        // before malionaro's changes
+        // private static bool CopyModel(object visual, Transform parent, Vector3 holdPos, Quaternion holdRot, string name, out Transform root, out int parts)
         private static bool CopyModel(object visual, Transform parent, Vector3 holdPos, Quaternion holdRot, string name, out Transform root, out int parts, Transform skip = null)
         {
             root = null; parts = 0;

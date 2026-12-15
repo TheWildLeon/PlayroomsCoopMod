@@ -123,6 +123,21 @@ namespace PlayroomsCoop
             return list;
         }
 
+        // every steam friend, whatever game steam says they're in
+        public static List<ulong> GetAllFriendIds()
+        {
+            var ids = new List<ulong>();
+            if (!Ready) return ids;
+
+            int count = SteamAPI_ISteamFriends_GetFriendCount(_friends, FriendFlagImmediate);
+            for (int i = 0; i < count; i++)
+            {
+                ulong id = SteamAPI_ISteamFriends_GetFriendByIndex(_friends, i, FriendFlagImmediate);
+                if (id != 0) ids.Add(id);
+            }
+            return ids;
+        }
+
         public static string NameOf(ulong id)
         {
             if (!Ready || id == 0) return "?";

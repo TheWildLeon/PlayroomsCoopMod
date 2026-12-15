@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace PlayroomsCoop
 {
-    // Splashes and wading ripples are only drawn for the local player by the game. Show the other players' too.
+    // other players' splashes and ripples
     internal static partial class World
     {
         private const string WaterSplashT = "TwoPixels.Player.WaterSplashBehaviour";
@@ -58,11 +58,12 @@ namespace PlayroomsCoop
                 var prefab = R.Get(data, "WadeRipplePrefab") as GameObject;
                 if (prefab == null) return;
                 // the ripple removes itself when it has played
-                var go = UnityEngine.Object.Instantiate(prefab, at, Quaternion.identity);
+                var go = UnityEngine.Object.Instantiate(prefab);
+                go.transform.position = at;
+                go.transform.rotation = Quaternion.identity;
                 var type = R.T("TwoPixels.Water.WaterSplashEffect");
-                var c = go.GetComponent(Il2CppInterop.Runtime.Il2CppType.From(type));
-                if (c == null) { UnityEngine.Object.Destroy(go); return; }
-                var fx = Activator.CreateInstance(type, R.Ptr(c));
+                var fx = CoopBehaviour.GenericCall(go, "GetComponent", type);
+                if (fx == null) { UnityEngine.Object.Destroy(go); return; }
                 R.Call(fx, "Play", strength, Vector3.zero, R.Get<float>(data, "SplashRadius"));
             }
             finally { _showingWater = false; }
