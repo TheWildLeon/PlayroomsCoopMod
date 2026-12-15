@@ -1,3 +1,5 @@
+This version needs more testing/bug reports. Especially with twitch integration. Some features are not complete or share via coop, and need more testing via the community or myself.
+
 # Playrooms Co-op + New Game+
 
 Two mods for [Playrooms](https://store.steampowered.com/app/5037510/Playrooms/), hosted together for now:
