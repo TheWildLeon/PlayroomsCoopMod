@@ -14,7 +14,10 @@ namespace PlayroomsCoop
         private static readonly string[] ScareCounts = { "minScaresPerDay", "maxScaresPerDay" };
         private static readonly string[] ScareWaits = { "restPhase", "retryPause", "dayMinutesPerScare", "cooldownAfterScare" };
 
-        private static float _tunedMult = 1f;
+        private static float _tunedMult = 1f, _tunedCountMult = 1f;
+
+        // the event already starts with twice the normal game's scares, so its counts scale half as much
+        private const float EventScareCountShare = 0.5f;
 
         private static int _scarePlayers = 1;
 
@@ -33,11 +36,41 @@ namespace PlayroomsCoop
 
         private static readonly Dictionary<string, double> _directorWritten = new Dictionary<string, double>();
 
+        private static float ScareCountMultiplier(float mult)
+        {
+            if (mult <= 1.01f || !InEventRun()) return mult;
+            return mult * EventScareCountShare;
+        }
+
+        // counts and waits used the same multiplier, too many scares in the event run
+        // private static void TuneDirector(float now)
+        // {
+        //     if (now < _nextDirectorCheck) return;
+        //     _nextDirectorCheck = now + 5f;
+        //     float mult = ScareMultiplier();
+        //     ReopenOneTimeScares(now, mult);
+        //     if (!Alive(_director))
+        //     {
+        //         _director = null;
+        //         foreach (var d in R.FindAll(R.T("TwoPixels.EasterEgg.HorrorDirector"))) { _director = d; break; }
+        //     }
+        //     if (_director == null) return;
+        //     bool fresh = R.Ptr(_director) != _tunedDirector;
+        //     if (fresh) { _directorBase.Clear(); _directorWritten.Clear(); _tunedMult = 1f; }
+        //     bool changed = fresh || Math.Abs(mult - _tunedMult) > 0.01f;
+        //     foreach (var n in ScareCounts)
+        //     {
+        //         if (!R.Has(_director, n)) continue;
+        //         double cur = R.Get<int>(_director, n);
+        //         if (!_directorWritten.TryGetValue(n, out double w) || Math.Abs(cur - w) > 0.001) { _directorBase[n] = cur / _tunedMult; changed = true; }
+        //     }
+        // }
         private static void TuneDirector(float now)
         {
             if (now < _nextDirectorCheck) return;
             _nextDirectorCheck = now + 5f;
             float mult = ScareMultiplier();
+            float countMult = ScareCountMultiplier(mult);
             ReopenOneTimeScares(now, mult);
             if (!Alive(_director))
             {
@@ -46,13 +79,13 @@ namespace PlayroomsCoop
             }
             if (_director == null) return;
             bool fresh = R.Ptr(_director) != _tunedDirector;
-            if (fresh) { _directorBase.Clear(); _directorWritten.Clear(); _tunedMult = 1f; }
-            bool changed = fresh || Math.Abs(mult - _tunedMult) > 0.01f;
+            if (fresh) { _directorBase.Clear(); _directorWritten.Clear(); _tunedMult = 1f; _tunedCountMult = 1f; }
+            bool changed = fresh || Math.Abs(mult - _tunedMult) > 0.01f || Math.Abs(countMult - _tunedCountMult) > 0.01f;
             foreach (var n in ScareCounts)
             {
                 if (!R.Has(_director, n)) continue;
                 double cur = R.Get<int>(_director, n);
-                if (!_directorWritten.TryGetValue(n, out double w) || Math.Abs(cur - w) > 0.001) { _directorBase[n] = cur / _tunedMult; changed = true; }
+                if (!_directorWritten.TryGetValue(n, out double w) || Math.Abs(cur - w) > 0.001) { _directorBase[n] = cur / _tunedCountMult; changed = true; }
             }
             foreach (var n in ScareWaits)
             {
@@ -63,12 +96,13 @@ namespace PlayroomsCoop
             if (!changed) return;
             _tunedDirector = R.Ptr(_director);
             _tunedMult = mult;
+            _tunedCountMult = countMult;
             var parts = new List<string>();
             foreach (var n in ScareCounts)
             {
                 if (!_directorBase.TryGetValue(n, out var b0)) continue;
                 double bv = Convert.ToDouble(b0);
-                int nv = (int)Math.Round(bv * mult); R.Set(_director, n, nv); _directorWritten[n] = nv;
+                int nv = (int)Math.Round(bv * countMult); R.Set(_director, n, nv); _directorWritten[n] = nv;
                 parts.Add($"{n} {bv:0.#} -> {nv}");
             }
             foreach (var n in ScareWaits)
@@ -78,7 +112,8 @@ namespace PlayroomsCoop
                 float nv = (float)(bv / mult); R.Set(_director, n, nv); _directorWritten[n] = nv;
                 parts.Add($"{n} {bv:0.#} -> {nv:0.#}");
             }
-            Plugin.Log.LogInfo($"[Scares] daytime scares x{mult:F1} ({_scarePlayers} in the world): " + string.Join(", ", parts));
+            string countNote = Math.Abs(countMult - mult) > 0.01f ? $", counts x{countMult:F2} in the event run" : "";
+            Plugin.Log.LogInfo($"[Scares] daytime scares x{mult:F1} ({_scarePlayers} in the world{countNote}): " + string.Join(", ", parts));
         }
 
         // one time scares come back in co-op, the multiplier burns through them too fast
@@ -199,7 +234,7 @@ namespace PlayroomsCoop
                     if (Array.IndexOf(ScareCounts, kv.Key) >= 0) R.Set(_director, kv.Key, (int)Math.Round(bv));
                     else R.Set(_director, kv.Key, (float)bv);
                 }
-            _tunedDirector = IntPtr.Zero; _tunedMult = 1f;
+            _tunedDirector = IntPtr.Zero; _tunedMult = 1f; _tunedCountMult = 1f;
             _directorBase.Clear(); _directorWritten.Clear();
         }
 

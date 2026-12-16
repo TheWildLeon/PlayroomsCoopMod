@@ -2,7 +2,7 @@
 
 Two mods for [Playrooms](https://store.steampowered.com/app/5037510/Playrooms/), hosted together for now:
 
-- **Playrooms Co-op 1.3.1**: online co-op for up to 4 players over Steam. Shared balls, brooms, pits, money, upgrades and more. Press **F8** to open the menu and invite others.
+- **Playrooms Co-op 1.3.2**: online co-op for up to 4 players over Steam. Shared balls, brooms, pits, money, upgrades and more. Press **F8** to open the menu and invite others.
 - **Playrooms New Game+ 1.3.0**: replay the game after the end credits with a head start, in Simple, SpeedRun or Balance Patch mode, plus Spooky, Tokens and a Starter kit.
 
 Each mod works on its own, and they work together: New Game+ runs can be played in co-op. Grab the bundle to get both, or just the one you want.
@@ -14,7 +14,7 @@ On the [Releases](../../releases) page, each release has these zips. Each one in
 | Zip | Contains |
 |---|---|
 | `PlayroomsCoopNGPlus_Bundle_..._WithBepInEx.zip` | Both mods + BepInEx (recommended) |
-| `PlayroomsCoop_1.3.1_WithBepInEx.zip` | Co-op + BepInEx |
+| `PlayroomsCoop_1.3.2_WithBepInEx.zip` | Co-op + BepInEx |
 | `PlayroomsNewGamePlus_1.3.0_WithBepInEx.zip` | New Game+ + BepInEx |
 
 All of them include the same BepInEx and patcher, so installing more than one is fine.
@@ -37,10 +37,10 @@ One player hosts and up to three friends join through an in-game menu (F8). Ever
 - Waiting room doors stay open while anyone is using them
 - School lockers and the hotel cleaning schedule are shared
 - Robots are run by whichever player is nearest, which spreads the work between computers
-- More players, more daytime scares: each extra player makes them more frequent, with shorter gaps (Normal and Hardcore; Cozy is unchanged)
+- More players, more daytime scares: each extra player makes them more frequent, with shorter gaps (Normal and Hardcore; Cozy is unchanged). The seasonal event already has more, so there they grow half as fast
 - Daytime scares that normally happen once per save can come back every few days in co-op, so bigger groups don't run out of them
 - Other players walk, jump, slide and carry, hold their broom and hand vacuum where they really are, and their flashlights, splashes and ball flights show for everyone
-- **Seasonal event**: the host takes everyone through the event door and guests play in the host's event run. What happens at night is shared and chases whoever is nearest, finds, drops, lures, the reset and the daily doors are shared, and whoever ends the night brings everyone to the next day
+- **Seasonal event**: the host takes everyone through the event door and guests play in the host's event run. What happens at night is shared, chases whoever is nearest and can be heard by everyone, finds, drops, lures, the reset and the daily doors are shared, and whoever ends the night brings everyone to the next day
 - Twitch mode effects reach every player
 - Clean room decorations are shared
 - **Expanded skills**: 32 upgrades go up to level 8 (on by default, checkbox in the F8 menu and in New Game+)
@@ -126,10 +126,10 @@ Once neither mod is left, also delete `BepInEx\patchers\PlayroomsPatcher`. Your 
 
 ## Troubleshooting
 
-The log is at `BepInEx\LogOutput.log` in the game folder. If it contains `Playrooms Co-op 1.3.1 loaded` or `Playrooms New Game Plus 1.3.0 loaded`, that mod is running.
+The log is at `BepInEx\LogOutput.log` in the game folder. If it contains `Playrooms Co-op 1.3.2 loaded` or `Playrooms New Game Plus 1.3.0 loaded`, that mod is running.
 
 - **No log file, or the game starts like normal with no BepInEx:** BepInEx isn't loading. Check that `winhttp.dll` is right next to `Playrooms.exe` and not in a subfolder (see step 3). Some antivirus programs quarantine `winhttp.dll` because it loads mods. If yours did, restore it and add an exception. On Steam Deck or Linux, check the launch option above.
-- **Log exists but a mod's "loaded" line is missing:** check that the mod files are in the places shown in step 3, not in an extra folder such as `PlayroomsCoop_1.3.1\BepInEx`.
+- **Log exists but a mod's "loaded" line is missing:** check that the mod files are in the places shown in step 3, not in an extra folder such as `PlayroomsCoop_1.3.2\BepInEx`.
 - **Nothing happens when pressing F8:** click into the game window first, and check the log for the "loaded" line.
 - **Your friend shows "no reply", "connecting..." or "can't connect":** Steam can't connect your games. On both PCs, allow Playrooms through Windows Firewall (Windows Security > Firewall & network protection > Allow an app through firewall) and any antivirus firewall, turn off VPNs, and restart Steam. School, work and dorm networks often block it.
 - **Your friend shows "no mod" or "no mod reply":** their game isn't running the co-op mod. Check their install and their log for the "loaded" line.

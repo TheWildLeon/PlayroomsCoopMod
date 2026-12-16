@@ -33,6 +33,8 @@ namespace PlayroomsCoop
         private HandVacFx _handVacFx;
         private float _nextHandVacTry;
         private bool _broomOn;
+        private bool _hasBroomGrips;
+        private Vector3 _broomTopGrip, _broomLowerGrip;
         private float _broomBlend;
 
         public Vector3 HeadPosition => _root != null ? _root.transform.position : Vector3.zero;
@@ -104,6 +106,17 @@ namespace PlayroomsCoop
             return go;
         }
 
+        // crouching left the body at standing length, so it went through the floor here
+        private const float FloorCheckSlack = 0.215f;
+        private const float FloorTooClose = 0.35f;
+
+        private float HeightAboveFloor(Vector3 head, float sentHeight)
+        {
+            bool hit = Physics.Raycast(head, Vector3.down, out RaycastHit floor, sentHeight + FloorCheckSlack, ~0, QueryTriggerInteraction.Ignore);
+            if (!hit || floor.distance < FloorTooClose) return sentHeight;
+            return Mathf.Min(sentHeight, floor.distance);
+        }
+
         private float BodyHeight(float h)
         {
             float now = Time.realtimeSinceStartup;
@@ -173,6 +186,7 @@ namespace PlayroomsCoop
             _yaw = Mathf.LerpAngle(_yaw, _targetYaw, k);
             _pitch = Mathf.Lerp(_pitch, _targetPitch, k);
             _eyeH = Mathf.Lerp(_eyeH, _targetEyeH, k);
+            _eyeH = HeightAboveFloor(_pos, _eyeH);
             ApplyPose(_pos, _yaw, _pitch, _eyeH);
             Animate(_air, _sliding, _carrying, dt);
             TickBroom(dt);
@@ -210,7 +224,12 @@ namespace PlayroomsCoop
             _broomBlend = Mathf.Clamp01(_broomBlend + (_broomOn ? dt * 6f : -dt * 4f));
             if (_gameBroom == null && !_gameBroomTried && _broomOn && Plugin.ShowBroom.Value)
             {
-                if (World.BuildGameBroom(_root.transform, out _gameBroom)) _gameBroomTried = true;
+                // if (World.BuildGameBroom(_root.transform, out _gameBroom)) _gameBroomTried = true;
+                if (World.BuildGameBroom(_root.transform, out _gameBroom))
+                {
+                    _gameBroomTried = true;
+                    _hasBroomGrips = World.MeasureBroomGrips(_gameBroom, out _broomTopGrip, out _broomLowerGrip);
+                }
             }
             if (_gameBroom != null)
             {
@@ -272,9 +291,31 @@ namespace PlayroomsCoop
             }
         }
 
+        // the eyes and body showed from the inside when our camera was in another player
+        // public void SetVisible(bool v)
+        // {
+        //     if (_root != null && _root.activeSelf != v) _root.SetActive(v);
+        // }
+        private bool _wantVisible = true, _tooClose;
+
         public void SetVisible(bool v)
         {
-            if (_root != null && _root.activeSelf != v) _root.SetActive(v);
+            _wantVisible = v;
+            ShowOrHide();
+        }
+
+        // hidden while our camera is inside them or right next to them
+        public void SetTooClose(bool close)
+        {
+            if (_tooClose == close) return;
+            _tooClose = close;
+            ShowOrHide();
+        }
+
+        private void ShowOrHide()
+        {
+            bool show = _wantVisible && !_tooClose;
+            if (_root != null && _root.activeSelf != show) _root.SetActive(show);
         }
 
         public void Destroy()

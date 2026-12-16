@@ -77,11 +77,28 @@ namespace PlayroomsCoop
             _avatars.Clear();
         }
 
+        // other players hide while our camera is this close to their head
+        private const float HideCloserThan = 0.615f;
+        private const float ShowFartherThan = 0.835f;
+
+        [HideFromIl2Cpp]
+        private void HideIfTooClose(Avatar av, Component myCamera)
+        {
+            if (myCamera == null || !av.HasPose) { av.SetTooClose(false); return; }
+
+            Vector3 between = av.HeadPosition - myCamera.transform.position;
+            float distance = Mathf.Sqrt(between.sqrMagnitude);
+            if (distance < HideCloserThan) av.SetTooClose(true);
+            else if (distance > ShowFartherThan) av.SetTooClose(false);
+        }
+
         [HideFromIl2Cpp]
         private void UpdatePoses(float now, float dt)
         {
             EnsureAvatars();
             bool inWorld = World.InGameWorld();
+            // the camera that's drawing right now, hiding spots and catches swap it
+            var myCamera = inWorld ? R.GetStatic(R.T("UnityEngine.Camera"), "main") as Component : null;
             foreach (var kv in _avatars)
             {
                 var p = Net.Get(kv.Key);
@@ -89,6 +106,7 @@ namespace PlayroomsCoop
                 if (p == null || !av.Alive) continue;
                 av.Tick(dt);
                 av.CheckParts();
+                HideIfTooClose(av, myCamera);
                 p.Head = av.HasPose ? av.HeadPosition : (Vector3?)null;
                 if (now - p.LastRecv < 2f && p.StateAt > 0f && now - p.StateAt > 5f && now - p.NoStateLogged > 30f)
                 {
@@ -168,6 +186,7 @@ namespace PlayroomsCoop
                 _lastPose.Air = air;
                 World.CapturePlayerAnim(now, t.position, ref _lastPose);
                 Protocol.SendState(_lastPose);
+                World.LogSentTools(_lastPose.Sweeping, _lastPose.Tool, now);
             }
         }
 

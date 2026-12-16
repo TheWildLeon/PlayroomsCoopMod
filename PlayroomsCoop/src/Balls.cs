@@ -22,7 +22,9 @@ namespace PlayroomsCoop
                     if (!_rooms.TryGetValue(room, out roomObj))
                     {
                         _pendingTakes.Dequeue();
-                        if (_warnedRooms.Add(room)) Plugin.Log.LogWarning($"Room '{room}' from the other player isn't loaded here.");
+                        // named the room, which gives away event rooms in the log
+                        // if (_warnedRooms.Add(room)) Plugin.Log.LogWarning($"Room '{room}' from the other player isn't loaded here.");
+                        if (_warnedRooms.Add(room)) Plugin.Log.LogWarning("A room from the other player isn't loaded here (they may be in another world).");
                         continue;
                     }
                 }

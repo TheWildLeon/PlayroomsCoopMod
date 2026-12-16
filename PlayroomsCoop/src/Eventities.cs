@@ -51,6 +51,7 @@ namespace PlayroomsCoop
             public int State;
             public float LastHeard;
             public bool Catching;
+            public object Script;
         }
 
         private static readonly Dictionary<ushort, EventityCopy> _eventityCopies = new Dictionary<ushort, EventityCopy>();
@@ -63,6 +64,7 @@ namespace PlayroomsCoop
 
             R.Patch(eventityType, "Update", 0, typeof(Hooks), nameof(Hooks.EventityUpdatePrefix), nameof(Hooks.EventityUpdatePostfix));
             R.Patch(eventityType, "Catch", 1, typeof(Hooks), nameof(Hooks.EventityCatchPrefix), null);
+            EventitySoundHooks();
             R.Patch(nightType, "TryGetPlayerPosition", 1, typeof(Hooks), null, nameof(Hooks.EventityTargetPostfix));
             R.Patch(nightType, EventGameNames.EventitySpawnAll, 1, typeof(Hooks), nameof(Hooks.EventitySpawnPrefix), null);
             R.Patch(nightType, EventGameNames.EventitySpawnOne, 1, typeof(Hooks), nameof(Hooks.EventitySpawnPrefix), null);
@@ -444,6 +446,7 @@ namespace PlayroomsCoop
             copy.Target = at;
             copy.Yaw = yaw;
             _eventityCopies[id] = copy;
+            WakeCopySounds(copy);
             // Plugin.Log.LogInfo($"[Eventities] showing the host's eventity {id}");
             Plugin.Log.LogInfo($"[Eventities] showing the host's eventity {id} ({shownParts} hidden parts switched on)");
             return copy;

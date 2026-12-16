@@ -541,6 +541,9 @@ namespace PlayroomsCoop
                 case Msg.EventResync:
                     OnEventResync();
                     break;
+                case Msg.EventitySound:
+                    OnEventitySound(buf, len);
+                    break;
                 case Msg.EventityState:
                     EventSupport.Try(() => OnEventityState(buf, len), "eventity positions");
                     break;
@@ -699,6 +702,8 @@ namespace PlayroomsCoop
         public static void EventlureLaunchPostfix(object __instance, Vector3 __0) => World.OnLocalEventlureThrown(__instance, __0);
         public static void EventResetPrefix() => World.EventResetStarting();
         public static void EventResetPostfix(bool __result) => World.EventResetFinished(__result);
+        public static void EventCanResetPostfix(ref bool __result) => World.CanResetForOthers(ref __result);
+        public static void EventitySpeakPostfix(object __instance, object __0, object __result) => World.EventitySpoke(__instance, __0, __result);
         public static bool RestartDayPrefix() => World.AllowRestartDay();
         public static void UnstuckCooldownPostfix(ref float __result) => World.OnUnstuckCooldown(ref __result);
     }

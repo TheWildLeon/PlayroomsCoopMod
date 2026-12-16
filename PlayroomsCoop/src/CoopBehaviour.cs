@@ -420,7 +420,18 @@ namespace PlayroomsCoop
                     peer.InWorld = s.InWorld;
                     // before malionaro's changes
                     // if (s.InWorld) { av.SetTarget(s); av.SetBroom((s.Sweeping || s.Tool == Protocol.HeldBroom) && Plugin.ShowBroom.Value); av.SetHandVac(s.Tool == Protocol.HeldHandVac && Plugin.ShowBroom.Value); }
-                    if (s.InWorld) { av.SetTarget(s); av.SetAnim(s); av.SetBroom((s.Sweeping || s.Tool == Protocol.HeldBroom) && Plugin.ShowBroom.Value); av.SetHandVac(s.Tool == Protocol.HeldHandVac && Plugin.ShowBroom.Value); }
+                    // didnt log what the other player said they held, so the stuck broom couldnt be traced
+                    // if (s.InWorld) { av.SetTarget(s); av.SetAnim(s); av.SetBroom((s.Sweeping || s.Tool == Protocol.HeldBroom) && Plugin.ShowBroom.Value); av.SetHandVac(s.Tool == Protocol.HeldHandVac && Plugin.ShowBroom.Value); }
+                    if (s.InWorld)
+                    {
+                        bool showBroom = (s.Sweeping || s.Tool == Protocol.HeldBroom) && Plugin.ShowBroom.Value;
+                        bool showHandVac = s.Tool == Protocol.HeldHandVac && Plugin.ShowBroom.Value;
+                        av.SetTarget(s);
+                        av.SetAnim(s);
+                        av.SetBroom(showBroom);
+                        av.SetHandVac(showHandVac);
+                        World.LogSeenTools(peer, s.Sweeping, s.Tool, showBroom, now);
+                    }
                     else av.SetVisible(false);
                     break;
                 }

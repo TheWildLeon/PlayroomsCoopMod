@@ -70,6 +70,85 @@ namespace PlayroomsCoop
             }
         }
 
+        // where the hands go on the copied broom, measured from its parts
+        private const float TopGripAlong = 0.915f;
+        private const float LowerGripAlong = 0.5f;
+        private static bool _gripLogged;
+
+        internal static bool MeasureBroomGrips(Transform model, out Vector3 topGrip, out Vector3 lowerGrip)
+        {
+            topGrip = Vector3.zero;
+            lowerGrip = Vector3.zero;
+            if (model == null) return false;
+
+            var low = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            var high = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+            int corners = 0;
+
+            var meshFilterType = R.T("UnityEngine.MeshFilter");
+            for (int i = 0; i < model.childCount; i++)
+            {
+                var part = model.GetChild(i);
+                var meshFilter = Generic(part.gameObject, "GetComponent", meshFilterType);
+                var mesh = meshFilter == null ? null : R.Get(meshFilter, "sharedMesh");
+                if (mesh == null) continue;
+
+                var bounds = R.Get(mesh, "bounds");
+                Vector3 center = R.Get<Vector3>(bounds, "center");
+                Vector3 extents = R.Get<Vector3>(bounds, "extents");
+                for (int corner = 0; corner < 8; corner++)
+                {
+                    var onPart = new Vector3(
+                        center.x + ((corner & 1) == 0 ? -extents.x : extents.x),
+                        center.y + ((corner & 2) == 0 ? -extents.y : extents.y),
+                        center.z + ((corner & 4) == 0 ? -extents.z : extents.z));
+                    var inWorld = (Vector3)R.Call(part, "TransformPoint", onPart);
+                    var onModel = (Vector3)R.Call(model, "InverseTransformPoint", inWorld);
+                    low = new Vector3(Mathf.Min(low.x, onModel.x), Mathf.Min(low.y, onModel.y), Mathf.Min(low.z, onModel.z));
+                    high = new Vector3(Mathf.Max(high.x, onModel.x), Mathf.Max(high.y, onModel.y), Mathf.Max(high.z, onModel.z));
+                    corners++;
+                }
+            }
+            if (corners == 0) return false;
+
+            // the handle is the long side, the top is the end farther from where the model is held
+            Vector3 size = high - low;
+            int axis = 0;
+            if (size.y > size.x && size.y >= size.z) axis = 1;
+            if (size.z > size.x && size.z > size.y) axis = 2;
+
+            Vector3 middle = (low + high) * 0.5f;
+            float nearEnd = Pick(low, axis), farEnd = Pick(high, axis);
+            if (Mathf.Abs(nearEnd) > Mathf.Abs(farEnd))
+            {
+                float swap = nearEnd;
+                nearEnd = farEnd;
+                farEnd = swap;
+            }
+
+            topGrip = WithAxis(middle, axis, Mathf.Lerp(nearEnd, farEnd, TopGripAlong));
+            lowerGrip = WithAxis(middle, axis, Mathf.Lerp(nearEnd, farEnd, LowerGripAlong));
+
+            if (!_gripLogged) Plugin.Log.LogInfo($"[Broom] hands on the other player's broom at {topGrip} and {lowerGrip}");
+            _gripLogged = true;
+            return true;
+        }
+
+        private static float Pick(Vector3 v, int axis)
+        {
+            if (axis == 0) return v.x;
+            if (axis == 1) return v.y;
+            return v.z;
+        }
+
+        private static Vector3 WithAxis(Vector3 v, int axis, float value)
+        {
+            if (axis == 0) v.x = value;
+            else if (axis == 1) v.y = value;
+            else v.z = value;
+            return v;
+        }
+
         // before malionaro's changes
         // private static bool CopyModel(object visual, Transform parent, Vector3 holdPos, Quaternion holdRot, string name, out Transform root, out int parts)
         private static bool CopyModel(object visual, Transform parent, Vector3 holdPos, Quaternion holdRot, string name, out Transform root, out int parts, Transform skip = null)

@@ -77,6 +77,7 @@ namespace PlayroomsCoop
         WaterFx = 67,
         EventUse = 68,
         TwitchShared = 69,
+        EventitySound = 70,
     }
 
     internal struct PoseState

@@ -32,8 +32,11 @@ namespace PlayroomsCoop
             // if (!doorHooked) R.Patch(gameManager, "EnterEventRun", 1, typeof(Hooks), nameof(Hooks.EventDoorPrefix), null);
             // guests are stopped at the door question below (Ask), that's enough
             R.Patch(gameManager, "ReturnFromEventRun", 0, typeof(Hooks), nameof(Hooks.EventDoorPrefix), null);
+            // only the old question was hooked, the door now asks with AskPlain too and guests walked straight in
             R.Patch(R.T(EventDoorT), "Ask", 0, typeof(Hooks), nameof(Hooks.EventDoorPrefix), null);
+            R.Patch(R.T(EventDoorT), "AskPlain", 0, typeof(Hooks), nameof(Hooks.EventDoorPrefix), null);
             R.Patch(progress, "TryReset", 0, typeof(Hooks), nameof(Hooks.EventResetPrefix), nameof(Hooks.EventResetPostfix));
+            R.Patch(progress, "CanReset", 0, typeof(Hooks), null, nameof(Hooks.EventCanResetPostfix));
             EventityHooks();
             EventdropHooks();
             ResetShowHooks();
@@ -589,6 +592,22 @@ namespace PlayroomsCoop
             message.I32(stage);
             message.SendAll(SteamNet.SendReliable);
             Plugin.Log.LogInfo($"[Event] reset to stage {stage}, telling everyone");
+        }
+
+        // the other game already reset, a few balls short here shouldnt stop it
+        // refusing reloaded the player who reset in the middle of their reset animation
+        internal static void CanResetForOthers(ref bool canReset)
+        {
+            if (canReset || !_replayingEventReset) return;
+
+            var progress = R.T(EventProgressT);
+            if (progress == null) return;
+
+            var eventRoom = R.CallStatic(progress, "FindEventRoom");
+            if (eventRoom == null) return;
+
+            canReset = true;
+            Plugin.Log.LogInfo("[Event] a few balls short of the reset here, resetting anyway to match the other player");
         }
 
         private static int EventStage()

@@ -63,6 +63,9 @@ namespace PlayroomsCoop
                     -eye * 0.42f + _airBlend * 0.3f + Mathf.Abs(swing) * 0.05f * walk,
                     0.08f - swing * stride * 0.8f * dirF - _slideBlend * 0.15f);
                 if (carrying) hand = new Vector3(side * 0.2f, -eye * 0.32f, 0.42f);
+                // both hands sat at the broom model's pivot, down by the head
+                // else if (_toolShown) hand = new Vector3(_toolPos.x + side * 0.05f, _toolPos.y - i * 0.06f, _toolPos.z);
+                else if (_toolShown && _tool == Protocol.HeldBroom && _hasBroomGrips) hand = BroomGrip(i);
                 else if (_toolShown) hand = new Vector3(_toolPos.x + side * 0.05f, _toolPos.y - i * 0.06f, _toolPos.z);
                 _hands[i].localPosition = Vector3.Lerp(_hands[i].localPosition, hand, 1f - Mathf.Exp(-dt * 24f));
             }
@@ -79,6 +82,13 @@ namespace PlayroomsCoop
             _mid.localRotation = Quaternion.Euler(lean, 0f, roll);
             _mid.localPosition = new Vector3(lx, _mid.localPosition.y - bob * 0.5f, lz);
             _bottom.localPosition = new Vector3(lx * 2f, _bottom.localPosition.y, lz * 2f);
+        }
+
+        // one hand at the top of the handle, the other halfway down
+        private Vector3 BroomGrip(int hand)
+        {
+            Vector3 grip = hand == 0 ? _broomTopGrip : _broomLowerGrip;
+            return _toolPos + _toolRot * grip;
         }
 
         private void TickToolPose(float k)

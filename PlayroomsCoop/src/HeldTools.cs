@@ -1,11 +1,14 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace PlayroomsCoop
 {
     internal static partial class World
     {
-        private static object _localHandVac, _localHandVacWorld;
+        // private static object _localHandVac, _localHandVacWorld;
+        private static object _localHandVac;
+        private static IntPtr _handVacWorld;
         private static float _nextHandVacFind, _nextHandVacCapture;
         private static object _handVacVisual;
         private static Vector3 _handVacHoldPos;
@@ -13,7 +16,9 @@ namespace PlayroomsCoop
         private static bool _handVacHoldKnown;
 
         // what's actually in the hand, the broom behaviour can stay switched on with nothing held (like in the eventarea)
-        private static object _localToolBelt, _localToolBeltWorld;
+        // private static object _localToolBelt, _localToolBeltWorld;
+        private static object _localToolBelt;
+        private static IntPtr _toolBeltWorld;
         private static float _nextToolBeltFind;
         private static string _lastEquippedTool = "";
 
@@ -46,10 +51,12 @@ namespace PlayroomsCoop
             return equipped.Length == 0;
         }
 
+        // no tool belt meant broom, but the broom behaviour is always on so everyone had one
+        // if (equipped == null) return true;
         internal static bool HoldingBroom(float now)
         {
             string equipped = EquippedTool(now);
-            if (equipped == null) return true;
+            if (equipped == null) return false;
             return equipped.IndexOf("shovel", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
@@ -61,16 +68,35 @@ namespace PlayroomsCoop
         }
 
         // null when the tool belt isn't found, then the old checks decide
+        // didnt say when the tool belt went missing, and holding only logged once for every world
+        // private static string EquippedTool(float now)
+        // {
+        //     object world = Alive(_ballService) ? _ballService : null;
+        //     bool known = _localToolBelt != null && Alive(_localToolBelt) && R.Same(world, _localToolBeltWorld);
+        //     if (!known && now >= _nextToolBeltFind)
+        //     {
+        //         _nextToolBeltFind = now + 2.3f;
+        //         _localToolBelt = MenuInput.FindPlayerBehaviour("ToolBehaviour");
+        //         _localToolBeltWorld = _localToolBelt != null ? world : null;
+        //         known = _localToolBelt != null;
+        //     }
+        //     if (!known) return null;
+        private static bool _toolBeltMissingLogged;
+
+        // the tool belt isnt a unity object, so Alive said no every time and it was forgotten right after each search
+        // object world = Alive(_ballService) ? _ballService : null;
+        // bool known = _localToolBelt != null && Alive(_localToolBelt) && R.Same(world, _localToolBeltWorld);
         private static string EquippedTool(float now)
         {
-            object world = Alive(_ballService) ? _ballService : null;
-            bool known = _localToolBelt != null && Alive(_localToolBelt) && R.Same(world, _localToolBeltWorld);
+            IntPtr world = Alive(_ballService) ? R.Ptr(_ballService) : IntPtr.Zero;
+            bool known = _localToolBelt != null && world == _toolBeltWorld;
             if (!known && now >= _nextToolBeltFind)
             {
                 _nextToolBeltFind = now + 2.3f;
                 _localToolBelt = MenuInput.FindPlayerBehaviour("ToolBehaviour");
-                _localToolBeltWorld = _localToolBelt != null ? world : null;
+                _toolBeltWorld = _localToolBelt != null ? world : IntPtr.Zero;
                 known = _localToolBelt != null;
+                LogToolBeltSearch(known);
             }
             if (!known) return null;
 
@@ -101,14 +127,99 @@ namespace PlayroomsCoop
             return 0;
         }
 
+        // log lines for what each player holds and sends
+        private const float ToolLogGap = 3.35f;
+
+        private static string _lastSentTools = "", _sentToolsNow = "";
+        private static float _lastSentToolsAt = -99f;
+        private static int _sentToolChanges;
+
+        private static readonly Dictionary<ulong, string> _lastSeenTools = new Dictionary<ulong, string>();
+        private static readonly Dictionary<ulong, float> _lastSeenToolsAt = new Dictionary<ulong, float>();
+
+        private static void LogToolBeltSearch(bool found)
+        {
+            if (found)
+            {
+                _lastEquippedTool = null;
+                _toolBeltMissingLogged = false;
+                return;
+            }
+
+            if (_toolBeltMissingLogged) return;
+            _toolBeltMissingLogged = true;
+            Plugin.Log.LogInfo("[Tools] tool belt not found here; sending no broom");
+        }
+
+        private static string ToolFlagsText(bool sweeping, byte tool)
+        {
+            string held = "nothing";
+            if (tool == Protocol.HeldBroom) held = "broom";
+            if (tool == Protocol.HeldHandVac) held = "hand vacuum";
+            return $"holding {held}, sweeping {(sweeping ? "yes" : "no")}";
+        }
+
+        private static string BroomReasonText(float now)
+        {
+            string equipped = EquippedTool(now);
+            string belt = equipped == null ? "not found" : (equipped.Length == 0 ? "nothing" : equipped);
+
+            string broomOn = "not found";
+            var shovel = FindShovel();
+            if (shovel != null) broomOn = Convert.ToBoolean(R.Get(shovel, "IsBehaviourActive")) ? "on" : "off";
+
+            bool swept = now - _lastLocalSweep < 0.4f;
+            return $"tool belt {belt}, broom behaviour {broomOn}, swept just now {(swept ? "yes" : "no")}";
+        }
+
+        internal static void LogSentTools(bool sweeping, byte tool, float now)
+        {
+            string flags = ToolFlagsText(sweeping, tool);
+            if (flags != _sentToolsNow)
+            {
+                _sentToolsNow = flags;
+                _sentToolChanges++;
+            }
+
+            if (flags == _lastSentTools) return;
+            if (now - _lastSentToolsAt < ToolLogGap) return;
+
+            string reason;
+            try { reason = BroomReasonText(now); }
+            catch (Exception e) { reason = "couldn't read why: " + e.Message; }
+            Plugin.Log.LogInfo($"[Tools] sending: {flags} ({reason}; {_sentToolChanges} changes since the last line)");
+
+            _lastSentTools = flags;
+            _lastSentToolsAt = now;
+            _sentToolChanges = 0;
+        }
+
+        internal static void LogSeenTools(Net.Peer peer, bool sweeping, byte tool, bool broomShown, float now)
+        {
+            string line = ToolFlagsText(sweeping, tool) + $", broom shown {(broomShown ? "yes" : "no")}";
+
+            _lastSeenTools.TryGetValue(peer.Id, out string last);
+            if (line == last) return;
+
+            _lastSeenToolsAt.TryGetValue(peer.Id, out float lastAt);
+            if (last != null && now - lastAt < ToolLogGap) return;
+
+            _lastSeenTools[peer.Id] = line;
+            _lastSeenToolsAt[peer.Id] = now;
+            Plugin.Log.LogInfo($"[Tools] {peer.Name} sends: {line}");
+        }
+
+        // same as the tool belt, the hand vacuum behaviour isnt a unity object so it was searched for again and again
+        // object world = Alive(_ballService) ? _ballService : null;
+        // if (_localHandVac != null && Alive(_localHandVac) && R.Same(world, _localHandVacWorld)) return _localHandVac;
         private static object FindHandVac(float now)
         {
-            object world = Alive(_ballService) ? _ballService : null;
-            if (_localHandVac != null && Alive(_localHandVac) && R.Same(world, _localHandVacWorld)) return _localHandVac;
+            IntPtr world = Alive(_ballService) ? R.Ptr(_ballService) : IntPtr.Zero;
+            if (_localHandVac != null && world == _handVacWorld) return _localHandVac;
             if (now < _nextHandVacFind) return null;
             _nextHandVacFind = now + 2.3f;
             _localHandVac = MenuInput.FindPlayerBehaviour("HandVacuumBehaviour");
-            _localHandVacWorld = _localHandVac != null ? world : null;
+            _handVacWorld = _localHandVac != null ? world : IntPtr.Zero;
             return _localHandVac;
         }
 
