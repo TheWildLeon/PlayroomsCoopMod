@@ -75,16 +75,24 @@ namespace PlayroomsCoop
             if (_followingDeath) return true;
             if (_localDead) { result = false; return false; }
             float now = Time.realtimeSinceStartup;
-            if (_localSafe)
-            {
-                Plugin.Log.LogInfo("[Respawn] the game tried to catch you while you're safe, ignored it");
-                if (_isHost && InEventRun() && EventitiesShared()) QueueEventityReplacement(now);
-                result = false;
-                return false;
-            }
+            // ignored it in the event too, but nothing gave the hud back there
+            // if (_localSafe)
+            // {
+            //     Plugin.Log.LogInfo("[Respawn] the game tried to catch you while you're safe, ignored it");
+            //     if (_isHost && InEventRun() && EventitiesShared()) QueueEventityReplacement(now);
+            //     result = false;
+            //     return false;
+            // }
             // refused the death, so the eventity vanished and the catch never played
             // if (InEventRun()) return OnEventDeath(ref result);
             if (InEventRun()) return OnEventDeath(playJumpscare, ref result);
+            if (_localSafe)
+            {
+                Plugin.Log.LogInfo("[Respawn] the game tried to catch you while you're safe, ignored it");
+                _hudLostSince = -1f;
+                result = false;
+                return false;
+            }
             if (_respawnAt >= 0f || now < _respawnCooldownUntil) { result = false; return false; }
             // ended the run when nobody else was in the clean room, even if they were fine outside
             // bool day = IsDayPhase();
@@ -168,6 +176,15 @@ namespace PlayroomsCoop
             if (now < _nextSafeCheck) return;
             _nextSafeCheck = now + 0.5f;
             CheckBackFromGameOver();
+            if (!_hudWatchFailed)
+            {
+                try { WatchForLostHud(now); }
+                catch (Exception e)
+                {
+                    _hudWatchFailed = true;
+                    Plugin.Log.LogWarning("[Respawn] hud check: " + e.Message);
+                }
+            }
 
             // only sent when it changed, so a missed one stayed wrong
             // var lk = Lockdown();
@@ -208,6 +225,44 @@ namespace PlayroomsCoop
         }
 
         private static bool _cleanRoomCheckFailed;
+
+        // hud hidden for a death that isnt happening, give it back
+        private const float LostHudAfter = 10.85f;
+        private static float _hudLostSince = -1f;
+        private static bool _hudWatchFailed;
+
+        private static void WatchForLostHud(float now)
+        {
+            bool dyingOrCaught = _localDead || _respawnAt >= 0f || _eventCatchRunning || _eventReturnAt >= 0f;
+            var es = EnemyService();
+            if (es != null && R.Get<bool>(es, "_deathFlowActive")) dyingOrCaught = true;
+            if (dyingOrCaught)
+            {
+                _hudLostSince = -1f;
+                return;
+            }
+
+            bool hidden = false;
+            foreach (var ui in R.FindAll(R.T("TwoPixels.Services.UserInterface.UserInterfaceService")))
+            {
+                if (Convert.ToBoolean(R.Get(ui, "IsHudHiddenForDeath"))) hidden = true;
+            }
+            if (!hidden)
+            {
+                _hudLostSince = -1f;
+                return;
+            }
+
+            if (_hudLostSince < 0f) _hudLostSince = now;
+            if (now - _hudLostSince < LostHudAfter) return;
+
+            _hudLostSince = -1f;
+            Plugin.Log.LogWarning("[Respawn] the hud was hidden for a death that isn't happening, showing it again");
+            foreach (var ui in R.FindAll(R.T("TwoPixels.Services.UserInterface.UserInterfaceService")))
+            {
+                R.Call(ui, "SetHudHiddenForDeath", false);
+            }
+        }
 
         // back from the game over, so not dead any more
         private static void CheckBackFromGameOver()

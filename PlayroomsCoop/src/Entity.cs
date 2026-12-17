@@ -99,6 +99,8 @@ namespace PlayroomsCoop
         {
             if (now < _nextResumeCheck) return;
             _nextResumeCheck = now + ResumeCheckEvery;
+            if (InEventRun()) return;
+            if (now - _lastOurStandDown < EntitySwitchGap) return;
 
             var es = EnemyService();
             if (es == null) return;
@@ -113,7 +115,9 @@ namespace PlayroomsCoop
             bool resumed = Convert.ToBoolean(R.Call(es, "ResumeNight"));
             if (resumed)
             {
-                Plugin.Log.LogInfo($"[Entity] the game stood the entity down here, but {stillOut} is still out: bringing it back");
+                _lastOurResume = now;
+                // Plugin.Log.LogInfo($"[Entity] the game stood the entity down here, but {stillOut} is still out: bringing it back");
+                Plugin.Log.LogInfo($"[Entity] the game stood the entity down here, but someone is still out ({stillOut}): bringing it back");
                 return;
             }
             Plugin.Log.LogInfo($"[Entity] tried to bring the entity back for {stillOut}, the game said no; trying again in a bit");
@@ -138,7 +142,8 @@ namespace PlayroomsCoop
                 if (!PlayerIsOut(p, now)) continue;
                 return SteamNet.Plain(Net.NameOf(p.Id));
             }
-            if (HostIsOut(now)) return "you";
+            // if (HostIsOut(now)) return "you";
+            if (HostIsOut(now)) return "the host";
             return null;
         }
 
@@ -158,8 +163,15 @@ namespace PlayroomsCoop
         }
 
         // nobody left to chase, the entity waits until someone comes out again
+        private const float EntitySwitchGap = 5.85f;
+        private static float _lastOurStandDown = -99f, _lastOurResume = -99f;
+
         private static void StandDownWhileNobodyIsOut(object enemy)
         {
+            float now = Time.realtimeSinceStartup;
+            if (InEventRun()) return;
+            if (now - _lastOurResume < EntitySwitchGap) return;
+
             var es = EnemyService();
             if (es == null) return;
 
@@ -170,6 +182,7 @@ namespace PlayroomsCoop
             }
 
             Plugin.Log.LogInfo("[Entity] nobody is out, so the entity stops for now");
+            _lastOurStandDown = now;
             R.Call(es, "StandDownForNight");
         }
 
