@@ -120,14 +120,57 @@ namespace PlayroomsCoop
             _nextResumeCheck = now + 15f;
         }
 
+        // counted a player who was just caught as still out
+        // private static string SomeoneStillOut()
+        // {
+        //     foreach (var p in Net.Peers.Values)
+        //     {
+        //         if (!p.InWorld || p.Dead || p.Safe) continue;
+        //         return SteamNet.Plain(Net.NameOf(p.Id));
+        //     }
+        //     return null;
+        // }
         private static string SomeoneStillOut()
         {
+            float now = Time.realtimeSinceStartup;
             foreach (var p in Net.Peers.Values)
             {
-                if (!p.InWorld || p.Dead || p.Safe) continue;
+                if (!PlayerIsOut(p, now)) continue;
                 return SteamNet.Plain(Net.NameOf(p.Id));
             }
+            if (HostIsOut(now)) return "you";
             return null;
+        }
+
+        // out means not safe, not caught a moment ago, and not on the game over
+        private static bool PlayerIsOut(Net.Peer p, float now)
+        {
+            if (!p.InWorld || p.Dead || p.Safe || !p.Head.HasValue) return false;
+            if (CaughtLately(p, now)) return false;
+            if (_catchCool.TryGetValue(p.Id, out float until) && now < until) return false;
+            return true;
+        }
+
+        private static bool HostIsOut(float now)
+        {
+            if (_localSafe) return false;
+            return !YouAreDown(now);
+        }
+
+        // nobody left to chase, the entity waits until someone comes out again
+        private static void StandDownWhileNobodyIsOut(object enemy)
+        {
+            var es = EnemyService();
+            if (es == null) return;
+
+            if (_targetPeer != 0)
+            {
+                _targetPeer = 0;
+                SetEnemyTarget(enemy, _hostPlayerTransform, false);
+            }
+
+            Plugin.Log.LogInfo("[Entity] nobody is out, so the entity stops for now");
+            R.Call(es, "StandDownForNight");
         }
 
         private static bool NightIsRunning(float now)
@@ -175,20 +218,33 @@ namespace PlayroomsCoop
             var hostT = (Transform)_hostPlayerTransform;
             float offset = LocalHead.Value.y - hostT.position.y;
 
-            var cand = new List<(ulong id, Vector3 pos)> { (0UL, hostT.position) };
+            // kept safe players as targets once nobody else was left, so it went for the host in the clean room
+            // var cand = new List<(ulong id, Vector3 pos)> { (0UL, hostT.position) };
+            // foreach (var p in Net.Peers.Values)
+            // {
+            //     if (!p.InWorld || p.Dead || !p.Head.HasValue) continue;
+            //     if (_catchCool.TryGetValue(p.Id, out float until) && now < until) continue;
+            //     cand.Add((p.Id, new Vector3(p.Head.Value.x, p.Head.Value.y - offset, p.Head.Value.z)));
+            // }
+            // bool someoneOutside = false;
+            // foreach (var c in cand)
+            // {
+            //     if (!IsSafeTarget(c.id)) { someoneOutside = true; break; }
+            // }
+            // if (someoneOutside) cand.RemoveAll(c => IsSafeTarget(c.id));
+            var cand = new List<(ulong id, Vector3 pos)>();
+            if (HostIsOut(now)) cand.Add((0UL, hostT.position));
             foreach (var p in Net.Peers.Values)
             {
-                if (!p.InWorld || p.Dead || !p.Head.HasValue) continue;
-                if (_catchCool.TryGetValue(p.Id, out float until) && now < until) continue;
+                if (!PlayerIsOut(p, now)) continue;
                 cand.Add((p.Id, new Vector3(p.Head.Value.x, p.Head.Value.y - offset, p.Head.Value.z)));
             }
-            // skip anyone safe while somebody is still out
-            bool someoneOutside = false;
-            foreach (var c in cand)
+
+            if (cand.Count == 0)
             {
-                if (!IsSafeTarget(c.id)) { someoneOutside = true; break; }
+                StandDownWhileNobodyIsOut(enemy);
+                return;
             }
-            if (someoneOutside) cand.RemoveAll(c => IsSafeTarget(c.id));
 
             if (_targetPeer != 0 && !cand.Exists(c => c.id == _targetPeer))
             {

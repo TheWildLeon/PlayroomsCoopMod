@@ -16,13 +16,43 @@ namespace PlayroomsCoop
         private static object _scareDoneIl2Cpp;
         private static float _checkHomeAt = -1f;
 
+        // everyone caught this close together ends the run
+        private const float EveryoneDownWithin = 15f;
+        private const float SafeResendEvery = 4.65f;
+        private static float _myCaughtAt = -99f, _nextSafeResend;
+        private static bool _followingDeath, _followAfterCatch, _sawDeathFlow;
+
         private static void RespawnInit() => Respawn = new Feature("Respawn", Plugin.CoopRespawn.Value);
 
         private static void RespawnReset()
         {
-            foreach (var p in Net.Peers.Values) { p.Dead = false; p.Safe = false; }
+            foreach (var p in Net.Peers.Values) { p.Dead = false; p.Safe = false; p.CaughtAt = -99f; }
             _localSafe = false; _sentSafe = false;
             _respawnAt = -1f; _followDeathAt = -1f; _localDead = false; _checkHomeAt = -1f; _scareDone = false;
+            _myCaughtAt = -99f; _followingDeath = false; _followAfterCatch = false; _sawDeathFlow = false;
+        }
+
+        // who counts as down or out
+        private static bool CaughtLately(Net.Peer peer, float now)
+        {
+            return now - peer.CaughtAt < EveryoneDownWithin;
+        }
+
+        private static bool YouAreDown(float now)
+        {
+            if (_localDead || _respawnAt >= 0f || _eventCatchRunning || _eventReturnAt >= 0f) return true;
+            return now - _myCaughtAt < EveryoneDownWithin;
+        }
+
+        private static bool EveryoneElseDown(float now)
+        {
+            foreach (var peer in Net.Peers.Values)
+            {
+                if (peer.Dead) continue;
+                if (CaughtLately(peer, now)) continue;
+                return false;
+            }
+            return true;
         }
 
         private static object Lockdown()
@@ -42,19 +72,35 @@ namespace PlayroomsCoop
         internal static bool OnDeathFlow(object playJumpscare, ref bool result)
         {
             if (!_connected || !Respawn.Enabled) return true;
+            if (_followingDeath) return true;
+            if (_localDead) { result = false; return false; }
+            float now = Time.realtimeSinceStartup;
+            if (_localSafe)
+            {
+                Plugin.Log.LogInfo("[Respawn] the game tried to catch you while you're safe, ignored it");
+                if (_isHost && InEventRun() && EventitiesShared()) QueueEventityReplacement(now);
+                result = false;
+                return false;
+            }
             // refused the death, so the eventity vanished and the catch never played
             // if (InEventRun()) return OnEventDeath(ref result);
             if (InEventRun()) return OnEventDeath(playJumpscare, ref result);
-            float now = Time.realtimeSinceStartup;
             if (_respawnAt >= 0f || now < _respawnCooldownUntil) { result = false; return false; }
-            bool day = IsDayPhase();
-            bool alive = false, safe = false;
-            foreach (var p in Net.Peers.Values) { if (!p.Dead) alive = true; if (!p.Dead && p.Safe) safe = true; }
-            if (!alive || !(day || safe))
+            // ended the run when nobody else was in the clean room, even if they were fine outside
+            // bool day = IsDayPhase();
+            // bool alive = false, safe = false;
+            // foreach (var p in Net.Peers.Values) { if (!p.Dead) alive = true; if (!p.Dead && p.Safe) safe = true; }
+            // if (!alive || !(day || safe))
+            // {
+            //     Plugin.Log.LogInfo($"[Respawn] caught with nobody safe (anyone alive: {alive}, anyone in the clean room: {safe}): normal death");
+            //     return true;
+            // }
+            if (EveryoneElseDown(now))
             {
-                Plugin.Log.LogInfo($"[Respawn] caught with nobody safe (anyone alive: {alive}, anyone in the clean room: {safe}): normal death");
+                Plugin.Log.LogInfo("[Respawn] caught, and everyone else was caught in the last 15 s: the run is over");
                 return true;
             }
+            _myCaughtAt = now;
             _scareDone = false;
             bool played = false;
             SetMovement(false);
@@ -69,7 +115,8 @@ namespace PlayroomsCoop
             catch (Exception e) { Plugin.Log.LogWarning("[Respawn] jumpscare: " + e.Message); }
             _respawnAt = now + (played ? MaxJumpscareTime : 0.5f);
             Protocol.W.Begin(Msg.PlayerRespawned).SendAll(SteamNet.SendReliable);
-            Plugin.Log.LogInfo("[Respawn] caught, someone else is safe: back to the clean room");
+            // Plugin.Log.LogInfo("[Respawn] caught, someone else is safe: back to the clean room");
+            Plugin.Log.LogInfo("[Respawn] caught, others are still going: back to the clean room");
             result = false;
             return false;
         }
@@ -79,6 +126,8 @@ namespace PlayroomsCoop
             if (_eventCatchRunning) return;
             if (!started || !_connected) return;
             _localDead = true; _followDeathAt = -1f;
+            _sawDeathFlow = false; _followAfterCatch = false;
+            _respawnAt = -1f; _checkHomeAt = -1f; _eventFrozenCheckAt = -1f;
             Protocol.W.Begin(Msg.PlayerDied).SendAll(SteamNet.SendReliable);
             Plugin.Log.LogInfo("[Respawn] you died");
         }
@@ -87,13 +136,20 @@ namespace PlayroomsCoop
         {
             if (_followDeathAt >= 0f && now >= _followDeathAt) FollowPartnerDeath();
             if (_respawnAt >= 0f && _scareDone) { _scareDone = false; _respawnAt = Math.Min(_respawnAt, now + AfterScare); }
+            if (_respawnAt >= 0f && now >= _respawnAt && _followAfterCatch)
+            {
+                _respawnAt = -1f;
+                _followAfterCatch = false;
+                FollowPartnerDeath();
+            }
             if (_respawnAt >= 0f && now >= _respawnAt)
             {
                 _respawnAt = -1f;
                 _respawnCooldownUntil = now + 8f;
                 _checkHomeAt = now + CheckHomeAfter;
                 BringHome();
-                CoopBehaviour.Notify("You were caught. Someone else is safe, so you're back in the clean room");
+                // CoopBehaviour.Notify("You were caught. Someone else is safe, so you're back in the clean room");
+                CoopBehaviour.Notify("You were caught, so you're back in the clean room");
             }
             if (_checkHomeAt >= 0f && now >= _checkHomeAt)
             {
@@ -111,13 +167,68 @@ namespace PlayroomsCoop
             }
             if (now < _nextSafeCheck) return;
             _nextSafeCheck = now + 0.5f;
-            var lk = Lockdown();
-            bool safe = false;
-            try { safe = lk != null && Convert.ToBoolean(R.Call(lk, "IsPlayerInSafeVolume")); } catch { }
-            if (safe == _localSafe && _sentSafe) return;
-            _localSafe = safe; _sentSafe = true;
-            var w = Protocol.W.Begin(Msg.SafeState); w.U8(safe ? (byte)1 : (byte)0);
+            CheckBackFromGameOver();
+
+            // only sent when it changed, so a missed one stayed wrong
+            // var lk = Lockdown();
+            // bool safe = false;
+            // try { safe = lk != null && Convert.ToBoolean(R.Call(lk, "IsPlayerInSafeVolume")); } catch { }
+            // if (safe == _localSafe && _sentSafe) return;
+            // _localSafe = safe; _sentSafe = true;
+            // var w = Protocol.W.Begin(Msg.SafeState); w.U8(safe ? (byte)1 : (byte)0);
+            // w.SendAll(SteamNet.SendReliable);
+            bool safe = InEventRun() ? InEventStartRoom() : InCleanRoom();
+            bool changed = safe != _localSafe || !_sentSafe;
+            if (!changed && now < _nextSafeResend) return;
+
+            _localSafe = safe;
+            _sentSafe = true;
+            _nextSafeResend = now + SafeResendEvery;
+
+            var w = Protocol.W.Begin(Msg.SafeState);
+            w.U8(safe ? (byte)1 : (byte)0);
+            w.U8(_localDead ? (byte)0 : (byte)1);
             w.SendAll(SteamNet.SendReliable);
+        }
+
+        private static bool InCleanRoom()
+        {
+            var lk = Lockdown();
+            if (lk == null) return false;
+            try
+            {
+                return Convert.ToBoolean(R.Call(lk, "IsPlayerInSafeVolume"));
+            }
+            catch (Exception e)
+            {
+                if (!_cleanRoomCheckFailed) Plugin.Log.LogWarning("[Respawn] clean room check: " + e.Message);
+                _cleanRoomCheckFailed = true;
+                return false;
+            }
+        }
+
+        private static bool _cleanRoomCheckFailed;
+
+        // back from the game over, so not dead any more
+        private static void CheckBackFromGameOver()
+        {
+            if (!_localDead) return;
+            var es = EnemyService();
+            if (es == null) return;
+
+            bool dying = R.Get<bool>(es, "_deathFlowActive");
+            if (dying)
+            {
+                _sawDeathFlow = true;
+                return;
+            }
+            if (!_sawDeathFlow) return;
+
+            _localDead = false;
+            _sawDeathFlow = false;
+            _myCaughtAt = -99f;
+            _sentSafe = false;
+            Plugin.Log.LogInfo("[Respawn] back from the game over");
         }
 
         private static void BringHome()
@@ -208,19 +319,61 @@ namespace PlayroomsCoop
             {
                 case Msg.PlayerDied:
                     p.Dead = true;
+                    p.CaughtAt = Time.realtimeSinceStartup;
                     Plugin.Log.LogInfo($"[Respawn] {p.Name} died");
-                    if (!_localDead && _respawnAt < 0f) { _followDeathAt = Time.realtimeSinceStartup + 1.5f; _followName = p.Name; }
+                    // dropped it while we were still in our own catch, so we never followed
+                    // if (!_localDead && _respawnAt < 0f) { _followDeathAt = Time.realtimeSinceStartup + 1.5f; _followName = p.Name; }
+                    OtherPlayerDied(p);
                     break;
                 case Msg.PlayerRespawned:
+                    p.CaughtAt = Time.realtimeSinceStartup;
                     CoopBehaviour.Notify($"{p.Name} was caught and is back in the clean room");
                     break;
                 case Msg.SafeState:
-                    p.Safe = new Reader(buf, len, Protocol.HeaderSize).U8() == 1;
+                {
+                    // p.Safe = new Reader(buf, len, Protocol.HeaderSize).U8() == 1;
+                    var reader = new Reader(buf, len, Protocol.HeaderSize);
+                    p.Safe = reader.U8() == 1;
+                    bool alive = reader.Remaining > 0 && reader.U8() == 1;
+                    if (alive && p.Dead)
+                    {
+                        p.Dead = false;
+                        Plugin.Log.LogInfo($"[Respawn] {p.Name} is back from the game over");
+                    }
                     break;
+                }
             }
         }
 
-        private static void RespawnNewDay() { foreach (var p in Net.Peers.Values) p.Dead = false; }
+        // someone's run ended, ours ends too if we were caught as well
+        private static void OtherPlayerDied(Net.Peer peer)
+        {
+            if (_localDead) return;
+
+            float now = Time.realtimeSinceStartup;
+            _followName = peer.Name;
+            if (!YouAreDown(now))
+            {
+                Plugin.Log.LogInfo($"[Respawn] {peer.Name}'s run ended, but you weren't caught, so yours goes on");
+                return;
+            }
+
+            bool catchStillPlaying = _respawnAt >= 0f || _eventCatchRunning || _eventReturnAt >= 0f;
+            if (catchStillPlaying)
+            {
+                _followAfterCatch = true;
+                Plugin.Log.LogInfo("[Respawn] everyone was caught: the run ends here once your catch is done");
+                return;
+            }
+            _followDeathAt = now + 1.5f;
+        }
+
+        // private static void RespawnNewDay() { foreach (var p in Net.Peers.Values) p.Dead = false; }
+        private static void RespawnNewDay()
+        {
+            foreach (var p in Net.Peers.Values) p.Dead = false;
+            _myCaughtAt = -99f;
+        }
 
         internal static void OnPeerJoined() { _sentSafe = false; _capsSent = false; }
 
@@ -233,9 +386,35 @@ namespace PlayroomsCoop
             var es = EnemyService();
             if (es == null) return;
             try { if (Convert.ToBoolean(R.Get(es, "_deathFlowActive"))) return; } catch { }
+            // tried this first, opened the game over without the rest of the death, so the game sometimes locked up
+            // _localDead = true;
+            // Plugin.Log.LogInfo("[Respawn] someone was caught with nobody safe: ending the run here too");
+            // CoopBehaviour.Notify($"{SteamNet.Plain(_followName ?? "A player")} was caught and nobody was safe. The run is over");
+            // try { R.Set(es, "_deathFlowActive", true); } catch { }
+            // try { R.Call(es, "ShowGameOver"); }
+            // catch (Exception e) { Plugin.Log.LogWarning("[Respawn] game over: " + e.Message); }
+            Plugin.Log.LogInfo("[Respawn] everyone was caught: ending the run here too");
+            CoopBehaviour.Notify($"{SteamNet.Plain(_followName ?? "A player")} was caught too. Everyone is down, so the run is over");
+            _respawnAt = -1f;
+            _checkHomeAt = -1f;
+            _eventFrozenCheckAt = -1f;
+
+            string killer = InEventRun() ? EventGameNames.EventityDeathSource : null;
+            bool started = false;
+            _followingDeath = true;
+            try
+            {
+                started = Convert.ToBoolean(R.Call(es, "TriggerDeathFlow", null, killer));
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning("[Respawn] the game's death: " + e.Message);
+            }
+            _followingDeath = false;
+            if (started || _localDead) return;
+
+            Plugin.Log.LogInfo("[Respawn] the game didn't start its own death, showing the game over directly");
             _localDead = true;
-            Plugin.Log.LogInfo("[Respawn] someone was caught with nobody safe: ending the run here too");
-            CoopBehaviour.Notify($"{SteamNet.Plain(_followName ?? "A player")} was caught and nobody was safe. The run is over");
             try { R.Set(es, "_deathFlowActive", true); } catch { }
             try { R.Call(es, "ShowGameOver"); }
             catch (Exception e) { Plugin.Log.LogWarning("[Respawn] game over: " + e.Message); }

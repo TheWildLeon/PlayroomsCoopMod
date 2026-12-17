@@ -120,15 +120,19 @@ namespace PlayroomsCoop
             if (eventity == null) return;
 
             Vector3 eventityAt = eventity.Eventity.transform.position;
+            float now = Time.realtimeSinceStartup;
+            if (!HostIsOut(now)) found = false;
+
             ulong bestId = 0;
             Vector3 bestAt = position;
             float bestDistance = found ? Dist(eventityAt, position) : float.MaxValue;
             float currentDistance = eventity.Target == 0 ? bestDistance : float.MaxValue;
 
-            float now = Time.realtimeSinceStartup;
             foreach (var peer in Net.Peers.Values)
             {
-                if (!peer.InWorld || peer.Dead || !peer.Head.HasValue) continue;
+                // went after players in the start room too
+                // if (!peer.InWorld || peer.Dead || !peer.Head.HasValue) continue;
+                if (!PlayerIsOut(peer, now)) continue;
                 if (JustCaught(peer.Id, now)) continue;
 
                 Vector3 feet = peer.Head.Value - new Vector3(0f, GuestFeetBelowHead, 0f);
@@ -139,6 +143,13 @@ namespace PlayroomsCoop
                 bestDistance = distance;
                 bestId = peer.Id;
                 bestAt = feet;
+            }
+
+            if (bestId == 0 && !found)
+            {
+                if (eventity.Target != 0) Plugin.Log.LogInfo($"[Eventities] eventity {eventity.Id} has nobody out to go after");
+                eventity.Target = 0;
+                return;
             }
 
             if (bestId != eventity.Target && bestDistance > currentDistance * SwitchTargetCloser)

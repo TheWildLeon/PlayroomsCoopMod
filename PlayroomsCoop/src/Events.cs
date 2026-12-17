@@ -221,17 +221,24 @@ namespace PlayroomsCoop
                 return false;
             }
 
-            bool someoneElseGoing = false;
-            foreach (var peer in Net.Peers.Values)
+            // only counted players who were dead, not ones caught a moment ago
+            // bool someoneElseGoing = false;
+            // foreach (var peer in Net.Peers.Values)
+            // {
+            //     if (!peer.Dead) someoneElseGoing = true;
+            // }
+            // if (!someoneElseGoing)
+            // {
+            //     Plugin.Log.LogInfo("[Event] caught with everyone else down: normal death");
+            //     return true;
+            // }
+            if (EveryoneElseDown(now))
             {
-                if (!peer.Dead) someoneElseGoing = true;
-            }
-            if (!someoneElseGoing)
-            {
-                Plugin.Log.LogInfo("[Event] caught with everyone else down: normal death");
+                Plugin.Log.LogInfo("[Event] caught, and everyone else was caught in the last 15 s: normal death");
                 return true;
             }
 
+            _myCaughtAt = now;
             _eventCatchRunning = true;
             _scareDone = false;
             SetMovement(false);
@@ -403,7 +410,64 @@ namespace PlayroomsCoop
 
             _eventStart = body.position;
             _eventStartWorld = world;
+            _eventStartRoom = null;
             Plugin.Log.LogInfo($"[Event] start room is at {body.position.x:0.0}, {body.position.y:0.0}, {body.position.z:0.0}");
+        }
+
+        // the start room counts as safe in the event, hiding spots dont
+        private static object _eventStartRoom;
+        private static object _roomService;
+        private static bool _roomCheckFailed;
+
+        private static bool InEventStartRoom()
+        {
+            if (_roomCheckFailed || !_eventStart.HasValue) return false;
+            try
+            {
+                if (!Alive(_roomService))
+                {
+                    _roomService = null;
+                    foreach (var service in R.FindAll(R.T("TwoPixels.Room.RoomService"))) { _roomService = service; break; }
+                }
+                if (_roomService == null) return false;
+
+                var playerRoom = R.Get(_roomService, "PlayerRoom");
+                if (_eventStartRoom == null) _eventStartRoom = StartRoomFrom(playerRoom);
+                if (_eventStartRoom == null || playerRoom == null) return false;
+                return R.Same(playerRoom, _eventStartRoom);
+            }
+            catch (Exception e)
+            {
+                _roomCheckFailed = true;
+                Plugin.Log.LogWarning("[Event] can't tell which room you're in, the start room won't count as safe: " + e.Message);
+                return false;
+            }
+        }
+
+        // the room at the start spot, or the room we're in while standing on the start spot
+        private const float OnStartSpot = 1.2f;
+        private static bool _findRoomFailed;
+
+        private static object StartRoomFrom(object playerRoom)
+        {
+            if (!_findRoomFailed)
+            {
+                try
+                {
+                    var room = R.Call(_roomService, "FindRoomAt", _eventStart.Value);
+                    if (room != null) return room;
+                }
+                catch (Exception e)
+                {
+                    _findRoomFailed = true;
+                    Plugin.Log.LogInfo("[Event] finding the start room by its spot didn't work, using the room you're in at the start spot: " + e.Message);
+                }
+            }
+
+            var body = PlayerBody();
+            if (body == null || playerRoom == null) return null;
+            if (Dist(body.position, _eventStart.Value) > OnStartSpot) return null;
+            return playerRoom;
         }
 
         private static void ReturnToEventStart()
@@ -451,6 +515,17 @@ namespace PlayroomsCoop
             // went back right after the done callback, but the catch keeps going after it and kept hold of the camera
             // if (_eventReturnAt >= 0f && _scareDone && _eventCatchRunning) _eventReturnAt = Math.Min(_eventReturnAt, now + AfterCatch);
             if (_eventReturnAt >= 0f && _scareDone && _eventCatchRunning && !CatchScareRunning()) _eventReturnAt = Math.Min(_eventReturnAt, now + AfterCatch);
+            if (_eventReturnAt >= 0f && now >= _eventReturnAt && _followAfterCatch)
+            {
+                _eventReturnAt = -1f;
+                _followAfterCatch = false;
+                StopCatchScare();
+                RemoveCatchingEventity();
+                GiveCameraBack();
+                _eventCatchRunning = false;
+                _scareDone = false;
+                FollowPartnerDeath();
+            }
             if (_eventReturnAt >= 0f && now >= _eventReturnAt)
             {
                 _eventReturnAt = -1f;

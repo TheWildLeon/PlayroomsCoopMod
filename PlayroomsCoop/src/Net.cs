@@ -20,6 +20,7 @@ namespace PlayroomsCoop
             public uint StateSeq; public float StateAt; public float NoStateLogged;
             public Vector3? Head;
             public bool Dead, Safe;
+            public float CaughtAt = -99f;
             public bool BroomReplay;
             public float Offset; public bool HasOffset;
         }
