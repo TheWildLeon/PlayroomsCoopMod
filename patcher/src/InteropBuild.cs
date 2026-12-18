@@ -44,6 +44,9 @@ namespace PlayroomsPatcher
             Directory.Exists(InteropDir) && Directory.EnumerateFiles(InteropDir, "*.dll").Any() &&
             File.Exists(StampPath) && File.ReadAllText(StampPath).Trim() == Stamp();
 
+        // only change this when the generated files change
+        private const string InteropStampVersion = "1.0.1";
+
         private static string Stamp()
         {
             using var md5 = MD5.Create();
@@ -58,7 +61,9 @@ namespace PlayroomsPatcher
             void Text(string s) { var b = Encoding.UTF8.GetBytes(s); md5.TransformBlock(b, 0, b.Length, null, 0); }
             File(GameAssembly);
             File(Path.Combine(Paths.GameDataPath, "il2cpp_data", "Metadata", "global-metadata.dat"));
-            Text(Entry.Version);
+            // a new patcher version made every player rebuild, even when the files came out the same
+            // Text(Entry.Version);
+            Text(InteropStampVersion);
             Text(typeof(InteropAssemblyGenerator).Assembly.GetName().Version.ToString());
             Text(typeof(AsmResolver.DotNet.AssemblyDefinition).Assembly.GetName().Version.ToString());
             md5.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
@@ -70,6 +75,60 @@ namespace PlayroomsPatcher
             var total = Stopwatch.StartNew();
             EnsureUnityLibs(log);
 
+            // one go with every file written at once, failed for good when an antivirus blocked a write
+            // log.LogMessage("Reading the game's types from the running game...");
+            // var sw = Stopwatch.StartNew();
+            // var dumper = new Dumper(log);
+            // var assemblies = dumper.Dump();
+            // log.LogInfo($"Read {assemblies.Count} assemblies, {dumper.TypeCount} types, {dumper.MethodCount} methods in {sw.Elapsed.TotalSeconds:F1}s" +
+            //             (dumper.Skipped > 0 ? $" ({dumper.Skipped} members skipped, see playrooms-patcher.log)" : ""));
+            // WriteProblems(dumper.Problems);
+            // if (writeDummies) WriteDummies(log, assemblies);
+            //
+            // string staging = InteropDir + ".staging";
+            // if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            // Directory.CreateDirectory(staging);
+            //
+            // log.LogMessage("Generating interop assemblies...");
+            // sw.Restart();
+            // var opts = new GeneratorOptions
+            // {
+            //     Source = assemblies,
+            //     OutputDir = staging,
+            //     UnityBaseLibsDir = Directory.Exists(UnityLibsDir) && Directory.EnumerateFiles(UnityLibsDir, "*.dll").Any() ? UnityLibsDir : null,
+            //     GameAssemblyPath = GameAssembly,
+            //     NoXrefCache = true,
+            // };
+            // Il2CppInteropGenerator.Create(opts).AddLogger(new Forward(log)).AddInteropAssemblyGenerator().Run();
+            // log.LogInfo($"Generated in {sw.Elapsed.TotalSeconds:F1}s");
+            string staging = InteropDir + ".staging";
+            bool built = TryGenerate(log, staging, writeDummies, true);
+            if (!built)
+            {
+                log.LogWarning($"Writing the interop files failed, trying again in {RetryAfterSeconds} s with one file at a time");
+                System.Threading.Thread.Sleep(TimeSpan.FromSeconds(RetryAfterSeconds));
+                string firstStaging = staging;
+                staging = InteropDir + ".staging2";
+                built = TryGenerate(log, staging, false, false);
+                if (built) TryDelete(log, firstStaging);
+            }
+            if (!built)
+            {
+                log.LogError("Writing the interop files failed again. Add the Playrooms folder as an exclusion in your antivirus (and allow Playrooms.exe in Windows ransomware protection), then start the game again.");
+                return;
+            }
+
+            SwapIn(log, staging);
+            File.WriteAllText(StampPath, Stamp());
+            WriteBepInExHash(log);
+            log.LogMessage($"Interop assemblies ready ({total.Elapsed.TotalSeconds:F1}s)");
+        }
+
+        // reads the game's types and writes the interop files into staging, false when a file couldnt be written
+        private const float RetryAfterSeconds = 2.65f;
+
+        private static bool TryGenerate(ManualLogSource log, string staging, bool writeDummies, bool allAtOnce)
+        {
             log.LogMessage("Reading the game's types from the running game...");
             var sw = Stopwatch.StartNew();
             var dumper = new Dumper(log);
@@ -79,11 +138,10 @@ namespace PlayroomsPatcher
             WriteProblems(dumper.Problems);
             if (writeDummies) WriteDummies(log, assemblies);
 
-            string staging = InteropDir + ".staging";
-            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            if (!TryDelete(log, staging)) return false;
             Directory.CreateDirectory(staging);
 
-            log.LogMessage("Generating interop assemblies...");
+            log.LogMessage(allAtOnce ? "Generating interop assemblies..." : "Generating interop assemblies, one file at a time...");
             sw.Restart();
             var opts = new GeneratorOptions
             {
@@ -92,14 +150,52 @@ namespace PlayroomsPatcher
                 UnityBaseLibsDir = Directory.Exists(UnityLibsDir) && Directory.EnumerateFiles(UnityLibsDir, "*.dll").Any() ? UnityLibsDir : null,
                 GameAssemblyPath = GameAssembly,
                 NoXrefCache = true,
+                Parallel = allAtOnce,
             };
-            Il2CppInteropGenerator.Create(opts).AddLogger(new Forward(log)).AddInteropAssemblyGenerator().Run();
-            log.LogInfo($"Generated in {sw.Elapsed.TotalSeconds:F1}s");
 
-            SwapIn(log, staging);
-            File.WriteAllText(StampPath, Stamp());
-            WriteBepInExHash(log);
-            log.LogMessage($"Interop assemblies ready ({total.Elapsed.TotalSeconds:F1}s)");
+            try
+            {
+                Il2CppInteropGenerator.Create(opts).AddLogger(new Forward(log)).AddInteropAssemblyGenerator().Run();
+            }
+            catch (Exception e) when (IsFileWriteProblem(e))
+            {
+                log.LogWarning("Couldn't write an interop file: " + FirstFileProblem(e).Message);
+                return false;
+            }
+            log.LogInfo($"Generated in {sw.Elapsed.TotalSeconds:F1}s");
+            return true;
+        }
+
+        private static bool TryDelete(ManualLogSource log, string folder)
+        {
+            try
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+                return true;
+            }
+            catch (Exception e) when (IsFileWriteProblem(e))
+            {
+                log.LogWarning($"Couldn't clear {Path.GetFileName(folder)}: {e.Message}");
+                return false;
+            }
+        }
+
+        private static bool IsFileWriteProblem(Exception e) => FirstFileProblem(e) != null;
+
+        private static Exception FirstFileProblem(Exception e)
+        {
+            if (e is IOException || e is UnauthorizedAccessException) return e;
+            if (e is AggregateException many)
+            {
+                foreach (var inner in many.Flatten().InnerExceptions)
+                {
+                    var found = FirstFileProblem(inner);
+                    if (found != null) return found;
+                }
+                return null;
+            }
+            if (e.InnerException != null) return FirstFileProblem(e.InnerException);
+            return null;
         }
 
         // first version, only asked bepinex for the exact unity version, menus broke when that pack wasnt on the server yet
@@ -244,8 +340,31 @@ namespace PlayroomsPatcher
             }
         }
 
+        // copied every file over, a write blocked on one file left the folder half done
+        // private static void SwapIn(ManualLogSource log, string staging)
+        // {
+        //     Directory.CreateDirectory(InteropDir);
+        //     int renamed = 0;
+        //     foreach (var old in Directory.EnumerateFiles(InteropDir, "*.dll").ToList())
+        //     {
+        //         try { File.Delete(old); }
+        //         catch
+        //         {
+        //             try { File.Move(old, old + "." + DateTime.Now.ToString("yyyyMMddHHmmss") + ".old"); renamed++; }
+        //             catch { }
+        //         }
+        //     }
+        //     foreach (var f in Directory.EnumerateFiles(staging))
+        //         File.Copy(f, Path.Combine(InteropDir, Path.GetFileName(f)), true);
+        //     Directory.Delete(staging, true);
+        //     if (renamed > 0) log.LogWarning($"{renamed} old interop files were in use; restart the game once so everything uses the new ones");
+        // }
+
         private static void SwapIn(ManualLogSource log, string staging)
         {
+            if (SwapFolders(log, staging)) return;
+
+            log.LogWarning("Couldn't swap the interop folder in one go, copying the files instead");
             Directory.CreateDirectory(InteropDir);
             int renamed = 0;
             foreach (var old in Directory.EnumerateFiles(InteropDir, "*.dll").ToList())
@@ -257,16 +376,78 @@ namespace PlayroomsPatcher
                     catch { }
                 }
             }
-            foreach (var f in Directory.EnumerateFiles(staging))
-                File.Copy(f, Path.Combine(InteropDir, Path.GetFileName(f)), true);
-            Directory.Delete(staging, true);
+
+            var stuck = new List<string>();
+            foreach (var file in Directory.EnumerateFiles(staging).ToList())
+            {
+                string target = Path.Combine(InteropDir, Path.GetFileName(file));
+                if (MoveOrCopy(file, target)) continue;
+                stuck.Add(Path.GetFileName(file));
+            }
+            if (stuck.Count > 0)
+            {
+                throw new IOException($"{stuck.Count} interop files couldn't be put in place ({string.Join(", ", stuck)}); your antivirus may be blocking them");
+            }
+
+            TryDelete(log, staging);
             if (renamed > 0) log.LogWarning($"{renamed} old interop files were in use; restart the game once so everything uses the new ones");
+        }
+
+        // renames the old folder away and the new one into place, no file gets written again
+        private static bool SwapFolders(ManualLogSource log, string staging)
+        {
+            string parked = null;
+            try
+            {
+                if (Directory.Exists(InteropDir))
+                {
+                    parked = InteropDir + ".old-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+                    Directory.Move(InteropDir, parked);
+                }
+                Directory.Move(staging, InteropDir);
+            }
+            catch (Exception e) when (IsFileWriteProblem(e))
+            {
+                log.LogWarning("Interop folder swap: " + e.Message);
+                if (parked != null && !Directory.Exists(InteropDir))
+                {
+                    try { Directory.Move(parked, InteropDir); } catch { }
+                }
+                return false;
+            }
+
+            if (parked != null) TryDelete(log, parked);
+            return true;
+        }
+
+        private static bool MoveOrCopy(string from, string to)
+        {
+            try
+            {
+                if (File.Exists(to)) File.Delete(to);
+                File.Move(from, to);
+                return true;
+            }
+            catch { }
+
+            try
+            {
+                File.Copy(from, to, true);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         public static void CleanupOld()
         {
             try
             {
+                string parent = Path.GetDirectoryName(InteropDir);
+                string name = Path.GetFileName(InteropDir);
+                foreach (var parked in Directory.EnumerateDirectories(parent, name + ".old-*")) { try { Directory.Delete(parked, true); } catch { } }
                 if (!Directory.Exists(InteropDir)) return;
                 foreach (var f in Directory.EnumerateFiles(InteropDir, "*.old")) { try { File.Delete(f); } catch { } }
             }
