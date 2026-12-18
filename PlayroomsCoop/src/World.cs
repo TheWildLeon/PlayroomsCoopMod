@@ -690,6 +690,7 @@ namespace PlayroomsCoop
         public static void EventityUpdatePostfix() => World.EventityUpdateFinished();
         public static bool EventityCatchPrefix(object __instance) => World.EventityCatching(__instance);
         public static void EventityTargetPostfix(ref Vector3 __0, ref bool __result) => World.ChooseEventityTarget(ref __0, ref __result);
+        public static void EventityHearPostfix(object __instance, ref Vector3 __2, ref bool __3, ref float __4, ref bool __5, ref bool __result) => World.HearOtherPlayers(__instance, ref __2, ref __3, ref __4, ref __5, ref __result);
         public static bool EventitySpawnPrefix() => World.AllowEventitySpawn();
         public static bool EventitySpawnRoutinePrefix(ref bool __result) => World.AllowEventitySpawnRoutine(ref __result);
         public static bool EventdropDropPrefix(ref bool __result) => World.AllowEventdropDrop(ref __result);

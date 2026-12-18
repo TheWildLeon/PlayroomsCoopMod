@@ -415,6 +415,7 @@ namespace PlayroomsCoop
                     if (s.Seq == 0) break;
                     if (s.Seq <= peer.StateSeq && peer.StateSeq - s.Seq < 1000) break;
                     peer.StateSeq = s.Seq; peer.StateAt = now;
+                    if (s.HasNoise) { peer.Noise = s.Noise; peer.NoiseAt = now; }
                     var av = AvatarFor(peer);
                     if (peer.InWorld != s.InWorld) Plugin.Log.LogInfo($"[Avatars] {peer.Name} {(s.InWorld ? "is in the world" : "left the world (menu or loading)")}");
                     peer.InWorld = s.InWorld;

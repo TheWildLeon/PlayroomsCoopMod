@@ -23,7 +23,11 @@ namespace PlayroomsCoop
         // public const string Version = "1.3.2";
         // public const string Version = "1.3.3-test1";
         // public const string Version = "1.3.3";
-        public const string Version = "1.3.4";
+        // public const string Version = "1.3.4";
+        // public const string Version = "1.3.5-test1";
+        // public const string Version = "1.3.5-test2";
+        // public const string Version = "1.3.5-test3";
+        public const string Version = "1.3.5";
         public const string PRCNG = "621585539";
 
         internal static new ManualLogSource Log;

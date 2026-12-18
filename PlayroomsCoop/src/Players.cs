@@ -185,6 +185,7 @@ namespace PlayroomsCoop
                 _lastPose = new PoseState { Seq = ++_seq, X = pos.x, Y = pos.y, Z = pos.z, Yaw = yaw, Pitch = pitch, EyeHeight = _eyeH, InWorld = true, Sweeping = World.LocalSweeping(now), Tool = World.LocalTool(now) };
                 _lastPose.Air = air;
                 World.CapturePlayerAnim(now, t.position, ref _lastPose);
+                _lastPose.HasNoise = World.LocalNoiseRadius(out _lastPose.Noise);
                 Protocol.SendState(_lastPose);
                 World.LogSentTools(_lastPose.Sweeping, _lastPose.Tool, now);
             }

@@ -487,12 +487,14 @@ namespace PlayroomsCoop
                     // bool done = false;
                     // if (bed != null) { try { R.Call(bed, "OnTerminalClosed", true); done = true; } catch { } }
                     bool done = EndEventNightHere();
-                    if (done) FollowNightEnder(_pendFrom);
+                    // moved everyone next to whoever ended the night, didnt fit how the event sets up the day
+                    // if (done) FollowNightEnder(_pendFrom);
                     if (!done && bed != null) { try { R.Call(bed, "OnTerminalClosed", true); done = true; } catch { } }
                     if (!done) R.Call(dts, "WakeUp");
                 }
                 Plugin.Log.LogInfo($"{Net.NameOf(_pendFrom)} clicked Lights out: starting day {_pendDay} here too");
                 _bedCheckAt = now + 6f;
+                _stationCheckAt = now + StationCheckAfter;
             }
             else
             {
@@ -507,8 +509,43 @@ namespace PlayroomsCoop
 
         private static float _bedCheckAt = -1f;
 
+        // fruit and coffee still thought you had them today after someone else ended the night
+        private const float StationCheckAfter = 5.35f;
+        private static float _stationCheckAt = -1f;
+
+        private static void StationCheckTick(float now)
+        {
+            if (_stationCheckAt < 0f || now < _stationCheckAt) return;
+            _stationCheckAt = -1f;
+
+            var dts = FindDayTime(now);
+            int day = dts != null ? Convert.ToInt32(R.Get(dts, "CurrentDay")) : -1;
+            CheckStations("TwoPixels.Coffee.FruitBasketStation", "fruit", "HasEatenToday", day);
+            CheckStations("TwoPixels.Coffee.CoffeeStation", "coffee", "HasHadCoffeeToday", day);
+        }
+
+        private static void CheckStations(string typeName, string what, string hadTodayCheck, int day)
+        {
+            foreach (var station in R.FindAll(R.T(typeName)))
+            {
+                bool hadToday = Convert.ToBoolean(R.Call(station, hadTodayCheck));
+                bool busy = R.Get<bool>(station, "_busy");
+                bool sequenceRunning = R.Get(station, "_sequence") != null;
+
+                if (busy && !sequenceRunning)
+                {
+                    R.Set(station, "_busy", false);
+                    Plugin.Log.LogInfo($"[Day] the {what} was still marked busy from last night, freed it");
+                }
+
+                R.Call(station, "RefreshState", true);
+                Plugin.Log.LogInfo($"[Day] {what} checked on day {day}: had today {hadToday}, busy {busy}, using it {sequenceRunning}");
+            }
+        }
+
         private static void BedCheckTick(float now)
         {
+            StationCheckTick(now);
             if (_bedCheckAt < 0f || now < _bedCheckAt) return;
             var term = Terminal(out var bed);
             object popup = null; bool interactable = true, open = false, transitioning = false;

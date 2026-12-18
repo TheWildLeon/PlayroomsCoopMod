@@ -410,64 +410,104 @@ namespace PlayroomsCoop
 
             _eventStart = body.position;
             _eventStartWorld = world;
-            _eventStartRoom = null;
+            // _eventStartRoom = null;
             Plugin.Log.LogInfo($"[Event] start room is at {body.position.x:0.0}, {body.position.y:0.0}, {body.position.z:0.0}");
         }
 
-        // the start room counts as safe in the event, hiding spots dont
-        private static object _eventStartRoom;
-        private static object _roomService;
-        private static bool _roomCheckFailed;
+        // compared game rooms, but the event map is one big room, so everyone counted as safe everywhere
+        // // the start room counts as safe in the event, hiding spots dont
+        // private static object _eventStartRoom;
+        // private static object _roomService;
+        // private static bool _roomCheckFailed;
+        //
+        // private static bool InEventStartRoom()
+        // {
+        //     if (_roomCheckFailed || !_eventStart.HasValue) return false;
+        //     try
+        //     {
+        //         if (!Alive(_roomService))
+        //         {
+        //             _roomService = null;
+        //             foreach (var service in R.FindAll(R.T("TwoPixels.Room.RoomService"))) { _roomService = service; break; }
+        //         }
+        //         if (_roomService == null) return false;
+        //
+        //         var playerRoom = R.Get(_roomService, "PlayerRoom");
+        //         if (_eventStartRoom == null) _eventStartRoom = StartRoomFrom(playerRoom);
+        //         if (_eventStartRoom == null || playerRoom == null) return false;
+        //         return R.Same(playerRoom, _eventStartRoom);
+        //     }
+        //     catch (Exception e)
+        //     {
+        //         _roomCheckFailed = true;
+        //         Plugin.Log.LogWarning("[Event] can't tell which room you're in, the start room won't count as safe: " + e.Message);
+        //         return false;
+        //     }
+        // }
+        //
+        // // the room at the start spot, or the room we're in while standing on the start spot
+        // private const float OnStartSpot = 1.2f;
+        // private static bool _findRoomFailed;
+        //
+        // private static object StartRoomFrom(object playerRoom)
+        // {
+        //     if (!_findRoomFailed)
+        //     {
+        //         try
+        //         {
+        //             var room = R.Call(_roomService, "FindRoomAt", _eventStart.Value);
+        //             if (room != null) return room;
+        //         }
+        //         catch (Exception e)
+        //         {
+        //             _findRoomFailed = true;
+        //             Plugin.Log.LogInfo("[Event] finding the start room by its spot didn't work, using the room you're in at the start spot: " + e.Message);
+        //         }
+        //     }
+        //
+        //     var body = PlayerBody();
+        //     if (body == null || playerRoom == null) return null;
+        //     if (Dist(body.position, _eventStart.Value) > OnStartSpot) return null;
+        //     return playerRoom;
+        // }
+
+        // the start area counts as safe in the event, the game's own check for being out in the event area
+        private static bool _eventAreaCheckFailed;
+        private static bool _wasInEventSafeArea;
+        private static object _eventNight;
 
         private static bool InEventStartRoom()
         {
-            if (_roomCheckFailed || !_eventStart.HasValue) return false;
+            var body = PlayerBody();
+            if (body == null) return false;
+
+            bool safe = InEventSafeArea(body.position);
+            if (safe != _wasInEventSafeArea)
+            {
+                _wasInEventSafeArea = safe;
+                if (safe) Plugin.Log.LogInfo("[Event] you're in the start area now, eventities leave you alone");
+                else Plugin.Log.LogInfo("[Event] you're out in the event area now");
+            }
+            return safe;
+        }
+
+        private static bool InEventSafeArea(Vector3 position)
+        {
+            if (_eventAreaCheckFailed) return false;
             try
             {
-                if (!Alive(_roomService))
-                {
-                    _roomService = null;
-                    foreach (var service in R.FindAll(R.T("TwoPixels.Room.RoomService"))) { _roomService = service; break; }
-                }
-                if (_roomService == null) return false;
+                if (!Alive(_eventNight)) _eventNight = R.GetStatic(R.T(EventNightT), "Instance");
+                if (_eventNight == null) return false;
 
-                var playerRoom = R.Get(_roomService, "PlayerRoom");
-                if (_eventStartRoom == null) _eventStartRoom = StartRoomFrom(playerRoom);
-                if (_eventStartRoom == null || playerRoom == null) return false;
-                return R.Same(playerRoom, _eventStartRoom);
+                bool outThere = Convert.ToBoolean(R.Call(_eventNight, EventGameNames.InEventarea, position));
+                return !outThere;
             }
             catch (Exception e)
             {
-                _roomCheckFailed = true;
-                Plugin.Log.LogWarning("[Event] can't tell which room you're in, the start room won't count as safe: " + e.Message);
+                _eventAreaCheckFailed = true;
+                Plugin.Log.LogWarning("[Event] can't tell where the start area is, nobody counts as safe in the event: " + e.Message);
                 return false;
             }
-        }
-
-        // the room at the start spot, or the room we're in while standing on the start spot
-        private const float OnStartSpot = 1.2f;
-        private static bool _findRoomFailed;
-
-        private static object StartRoomFrom(object playerRoom)
-        {
-            if (!_findRoomFailed)
-            {
-                try
-                {
-                    var room = R.Call(_roomService, "FindRoomAt", _eventStart.Value);
-                    if (room != null) return room;
-                }
-                catch (Exception e)
-                {
-                    _findRoomFailed = true;
-                    Plugin.Log.LogInfo("[Event] finding the start room by its spot didn't work, using the room you're in at the start spot: " + e.Message);
-                }
-            }
-
-            var body = PlayerBody();
-            if (body == null || playerRoom == null) return null;
-            if (Dist(body.position, _eventStart.Value) > OnStartSpot) return null;
-            return playerRoom;
         }
 
         private static void ReturnToEventStart()

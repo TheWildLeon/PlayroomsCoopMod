@@ -92,6 +92,8 @@ namespace PlayroomsCoop
         public bool Air, Sliding, Sucking, Carrying, HasToolPose, FlashOn;
         public Vector3 ToolPos;
         public Quaternion ToolRot;
+        public bool HasNoise;
+        public float Noise;
     }
 
     internal sealed class Writer
@@ -222,6 +224,7 @@ namespace PlayroomsCoop
                 w.F32(s.ToolPos.x); w.F32(s.ToolPos.y); w.F32(s.ToolPos.z);
                 w.F32(s.ToolRot.x); w.F32(s.ToolRot.y); w.F32(s.ToolRot.z); w.F32(s.ToolRot.w);
             }
+            if (s.HasNoise) w.F32(s.Noise);
             w.SendAll(s.Seq % 10 == 0 ? SteamNet.SendReliable : SteamNet.SendUnreliable);
         }
 
@@ -237,6 +240,11 @@ namespace PlayroomsCoop
             {
                 s.ToolPos = new Vector3(r.F32(), r.F32(), r.F32());
                 s.ToolRot = new Quaternion(r.F32(), r.F32(), r.F32(), r.F32());
+            }
+            if (r.Remaining >= 4)
+            {
+                s.Noise = r.F32();
+                s.HasNoise = true;
             }
             return !(float.IsNaN(s.X) || float.IsNaN(s.Y) || float.IsNaN(s.Z) || float.IsInfinity(s.X));
         }

@@ -64,6 +64,7 @@ namespace PlayroomsCoop
 
             R.Patch(eventityType, "Update", 0, typeof(Hooks), nameof(Hooks.EventityUpdatePrefix), nameof(Hooks.EventityUpdatePostfix));
             R.Patch(eventityType, "Catch", 1, typeof(Hooks), nameof(Hooks.EventityCatchPrefix), null);
+            R.Patch(eventityType, "TryHear", 6, typeof(Hooks), null, nameof(Hooks.EventityHearPostfix));
             EventitySoundHooks();
             R.Patch(nightType, "TryGetPlayerPosition", 1, typeof(Hooks), null, nameof(Hooks.EventityTargetPostfix));
             R.Patch(nightType, EventGameNames.EventitySpawnAll, 1, typeof(Hooks), nameof(Hooks.EventitySpawnPrefix), null);

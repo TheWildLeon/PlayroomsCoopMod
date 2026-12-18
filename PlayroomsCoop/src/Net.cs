@@ -21,6 +21,7 @@ namespace PlayroomsCoop
             public Vector3? Head;
             public bool Dead, Safe;
             public float CaughtAt = -99f;
+            public float Noise = -1f, NoiseAt = -99f;
             public bool BroomReplay;
             public float Offset; public bool HasOffset;
         }

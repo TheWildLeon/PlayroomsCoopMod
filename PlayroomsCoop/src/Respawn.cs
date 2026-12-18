@@ -156,6 +156,7 @@ namespace PlayroomsCoop
                 _respawnCooldownUntil = now + 8f;
                 _checkHomeAt = now + CheckHomeAfter;
                 BringHome();
+                GiveCameraBack();
                 // CoopBehaviour.Notify("You were caught. Someone else is safe, so you're back in the clean room");
                 CoopBehaviour.Notify("You were caught, so you're back in the clean room");
             }
@@ -165,12 +166,18 @@ namespace PlayroomsCoop
                 var c = PlayerController();
                 bool moving = false;
                 try { moving = c != null && Convert.ToBoolean(R.Get(c, "MovementEnabled")); } catch { }
-                if (!moving)
+                // only checked movement, the catch could still be holding the camera
+                // if (!moving)
+                bool cameraHeld = CameraHeld();
+                if (!moving || cameraHeld)
                 {
-                    Plugin.Log.LogWarning("[Respawn] still frozen after coming home, giving control back");
-                    try { if (c != null) R.Call(c, "ResetToStartPosition"); } catch { }
+                    // Plugin.Log.LogWarning("[Respawn] still frozen after coming home, giving control back");
+                    Plugin.Log.LogWarning($"[Respawn] still frozen after coming home (moving {moving}, camera held {cameraHeld}), giving control back");
+                    try { if (c != null && !moving) R.Call(c, "ResetToStartPosition"); } catch { }
+                    ForceCameraBack();
                     SetMovement(true);
                     ClearFade();
+                    ShowHudAgain();
                 }
             }
             if (now < _nextSafeCheck) return;
@@ -243,10 +250,13 @@ namespace PlayroomsCoop
             }
 
             bool hidden = false;
+            bool hiddenForScene = false;
             foreach (var ui in R.FindAll(R.T("TwoPixels.Services.UserInterface.UserInterfaceService")))
             {
                 if (Convert.ToBoolean(R.Get(ui, "IsHudHiddenForDeath"))) hidden = true;
+                if (Convert.ToBoolean(R.Get(ui, "IsHudHiddenForScene"))) hiddenForScene = true;
             }
+            WatchHudAfterComputer(now, hiddenForScene);
             if (!hidden)
             {
                 _hudLostSince = -1f;
@@ -261,6 +271,40 @@ namespace PlayroomsCoop
             foreach (var ui in R.FindAll(R.T("TwoPixels.Services.UserInterface.UserInterfaceService")))
             {
                 R.Call(ui, "SetHudHiddenForDeath", false);
+            }
+        }
+
+        // hud still hidden a while after the computer closed during the day
+        private const float HudAfterComputer = 8.65f;
+        private const float ComputerWasOpenWithin = 60f;
+        private static float _computerOpenSeenAt = -99f, _sceneHudLostSince = -1f;
+
+        private static void WatchHudAfterComputer(float now, bool hiddenForScene)
+        {
+            if (!hiddenForScene || _eventResetRunning || !IsDayPhase())
+            {
+                _sceneHudLostSince = -1f;
+                return;
+            }
+
+            var terminal = Terminal(out _);
+            if (TerminalBusy(terminal))
+            {
+                _computerOpenSeenAt = now;
+                _sceneHudLostSince = -1f;
+                return;
+            }
+            if (now - _computerOpenSeenAt > ComputerWasOpenWithin) return;
+
+            if (_sceneHudLostSince < 0f) _sceneHudLostSince = now;
+            if (now - _sceneHudLostSince < HudAfterComputer) return;
+
+            _sceneHudLostSince = -1f;
+            _computerOpenSeenAt = -99f;
+            Plugin.Log.LogWarning("[Respawn] the hud stayed hidden after the computer closed, showing it again");
+            foreach (var ui in R.FindAll(R.T("TwoPixels.Services.UserInterface.UserInterfaceService")))
+            {
+                R.Call(ui, "SetHudHiddenForScene", false);
             }
         }
 

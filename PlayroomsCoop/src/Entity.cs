@@ -150,7 +150,11 @@ namespace PlayroomsCoop
         // out means not safe, not caught a moment ago, and not on the game over
         private static bool PlayerIsOut(Net.Peer p, float now)
         {
-            if (!p.InWorld || p.Dead || p.Safe || !p.Head.HasValue) return false;
+            // trusted each players own safe report, which was wrong in the whole event map
+            // if (!p.InWorld || p.Dead || p.Safe || !p.Head.HasValue) return false;
+            if (!p.InWorld || p.Dead || !p.Head.HasValue) return false;
+            bool safe = InEventRun() ? InEventSafeArea(p.Head.Value) : p.Safe;
+            if (safe) return false;
             if (CaughtLately(p, now)) return false;
             if (_catchCool.TryGetValue(p.Id, out float until) && now < until) return false;
             return true;

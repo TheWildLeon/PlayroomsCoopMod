@@ -8,6 +8,8 @@ namespace PlayroomsCoop
         internal const string EventitySpawnAll = "SpawnElves";
         internal const string EventitySpawnOne = "SpawnExtraElf";
         internal const string EventityPrefab = "elfPrefab";
+        internal const string InEventarea = "IsInMall";
+        internal const string EventVoiceNoise = "TwoPixels.BackroomCleaner.SeasonalVoiceNoise";
 
         internal const string Eventlure = "TwoPixels.BackroomCleaner.SeasonalCookieDecoy";
         internal const string EventlurePrefab = "cookiePrefab";
