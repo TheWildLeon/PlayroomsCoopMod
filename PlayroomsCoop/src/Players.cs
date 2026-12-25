@@ -81,15 +81,50 @@ namespace PlayroomsCoop
         private const float HideCloserThan = 0.615f;
         private const float ShowFartherThan = 0.835f;
 
+        private const float ShowAgainAfter = 0.185f;
+        private Component _lastDrawingCamera;
+        private bool _cameraSwapLogged;
+
+        // showed them again the frame the distance looked far, which blinked when the drawing camera jumped for a frame
+        // [HideFromIl2Cpp]
+        // private void HideIfTooClose(Avatar av, Component myCamera)
+        // {
+        //     if (myCamera == null || !av.HasPose) { av.SetTooClose(false); return; }
+        //
+        //     Vector3 between = av.HeadPosition - myCamera.transform.position;
+        //     float distance = Mathf.Sqrt(between.sqrMagnitude);
+        //     if (distance < HideCloserThan) av.SetTooClose(true);
+        //     else if (distance > ShowFartherThan) av.SetTooClose(false);
+        // }
         [HideFromIl2Cpp]
-        private void HideIfTooClose(Avatar av, Component myCamera)
+        private void HideIfTooClose(Avatar av, Component myCamera, float now)
         {
             if (myCamera == null || !av.HasPose) { av.SetTooClose(false); return; }
 
             Vector3 between = av.HeadPosition - myCamera.transform.position;
             float distance = Mathf.Sqrt(between.sqrMagnitude);
-            if (distance < HideCloserThan) av.SetTooClose(true);
-            else if (distance > ShowFartherThan) av.SetTooClose(false);
+            if (distance < HideCloserThan)
+            {
+                av.FarSince = -1f;
+                av.SetTooClose(true);
+                return;
+            }
+            if (distance <= ShowFartherThan) return;
+
+            if (av.FarSince < 0f) av.FarSince = now;
+            if (now - av.FarSince >= ShowAgainAfter) av.SetTooClose(false);
+        }
+
+        [HideFromIl2Cpp]
+        private void NoteCameraSwap(Component myCamera)
+        {
+            if (myCamera == null) return;
+            bool swapped = _lastDrawingCamera != null && !R.Same(_lastDrawingCamera, myCamera);
+            _lastDrawingCamera = myCamera;
+            if (!swapped || _cameraSwapLogged) return;
+
+            _cameraSwapLogged = true;
+            Plugin.Log.LogInfo($"[Avatars] the drawing camera changed to '{myCamera.gameObject.name}' (other players stay hidden up close for {ShowAgainAfter:0.00} s after it looks far)");
         }
 
         [HideFromIl2Cpp]
@@ -99,6 +134,7 @@ namespace PlayroomsCoop
             bool inWorld = World.InGameWorld();
             // the camera that's drawing right now, hiding spots and catches swap it
             var myCamera = inWorld ? R.GetStatic(R.T("UnityEngine.Camera"), "main") as Component : null;
+            NoteCameraSwap(myCamera);
             foreach (var kv in _avatars)
             {
                 var p = Net.Get(kv.Key);
@@ -106,7 +142,8 @@ namespace PlayroomsCoop
                 if (p == null || !av.Alive) continue;
                 av.Tick(dt);
                 av.CheckParts();
-                HideIfTooClose(av, myCamera);
+                // HideIfTooClose(av, myCamera);
+                HideIfTooClose(av, myCamera, now);
                 p.Head = av.HasPose ? av.HeadPosition : (Vector3?)null;
                 if (now - p.LastRecv < 2f && p.StateAt > 0f && now - p.StateAt > 5f && now - p.NoStateLogged > 30f)
                 {

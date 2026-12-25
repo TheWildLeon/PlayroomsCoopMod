@@ -7,7 +7,8 @@ namespace PlayroomsCoop
     {
         public static Feature Respawn;
 
-        private static bool _localSafe, _sentSafe, _localDead;
+        private static bool _localSafe, _sentSafe, _localDead, _localHidden;
+        private const string HideoutT = "TwoPixels.BackroomCleaner.SeasonalHideout";
         private static float _respawnAt = -1f, _respawnCooldownUntil, _nextSafeCheck, _followDeathAt = -1f;
         private static object _lockdown;
         private const float MaxJumpscareTime = 15f, AfterScare = 0.315f, CheckHomeAfter = 6.2f;
@@ -27,7 +28,7 @@ namespace PlayroomsCoop
         private static void RespawnReset()
         {
             foreach (var p in Net.Peers.Values) { p.Dead = false; p.Safe = false; p.CaughtAt = -99f; }
-            _localSafe = false; _sentSafe = false;
+            _localSafe = false; _sentSafe = false; _localHidden = false;
             _respawnAt = -1f; _followDeathAt = -1f; _localDead = false; _checkHomeAt = -1f; _scareDone = false;
             _myCaughtAt = -99f; _followingDeath = false; _followAfterCatch = false; _sawDeathFlow = false;
         }
@@ -202,17 +203,40 @@ namespace PlayroomsCoop
             // var w = Protocol.W.Begin(Msg.SafeState); w.U8(safe ? (byte)1 : (byte)0);
             // w.SendAll(SteamNet.SendReliable);
             bool safe = InEventRun() ? InEventStartRoom() : InCleanRoom();
-            bool changed = safe != _localSafe || !_sentSafe;
+            bool hidden = InEventRun() && YouAreHiding();
+            // bool changed = safe != _localSafe || !_sentSafe;
+            bool changed = safe != _localSafe || hidden != _localHidden || !_sentSafe;
             if (!changed && now < _nextSafeResend) return;
 
+            if (hidden != _localHidden) Plugin.Log.LogInfo(hidden ? "[Event] you're hiding, eventities leave you alone" : "[Event] you came out of hiding");
             _localSafe = safe;
+            _localHidden = hidden;
             _sentSafe = true;
             _nextSafeResend = now + SafeResendEvery;
 
             var w = Protocol.W.Begin(Msg.SafeState);
             w.U8(safe ? (byte)1 : (byte)0);
             w.U8(_localDead ? (byte)0 : (byte)1);
+            w.U8(hidden ? (byte)1 : (byte)0);
+            if (hidden) WriteHidingSpot(w);
             w.SendAll(SteamNet.SendReliable);
+        }
+
+        private static void WriteHidingSpot(Writer w)
+        {
+            var spot = R.GetStatic(R.T(HideoutT), "Occupied");
+            var at = (Vector3)R.Get(spot, "EntryPoint");
+            w.F32(at.x);
+            w.F32(at.y);
+            w.F32(at.z);
+        }
+
+        // the game keeps the hiding spot you're in, nothing when you're out
+        private static bool YouAreHiding()
+        {
+            var hideoutType = R.T(HideoutT);
+            if (hideoutType == null) return false;
+            return R.GetStatic(hideoutType, "Occupied") != null;
         }
 
         private static bool InCleanRoom()
@@ -434,6 +458,11 @@ namespace PlayroomsCoop
                     var reader = new Reader(buf, len, Protocol.HeaderSize);
                     p.Safe = reader.U8() == 1;
                     bool alive = reader.Remaining > 0 && reader.U8() == 1;
+                    // p.Hidden = reader.Remaining > 0 && reader.U8() == 1;
+                    bool wasHidden = p.Hidden;
+                    p.Hidden = reader.Remaining > 0 && reader.U8() == 1;
+                    if (p.Hidden && reader.Remaining >= 12) p.HideAt = new Vector3(reader.F32(), reader.F32(), reader.F32());
+                    if (p.Hidden && !wasHidden) GuestStartedHiding(p);
                     if (alive && p.Dead)
                     {
                         p.Dead = false;

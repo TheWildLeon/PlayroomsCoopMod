@@ -1,4 +1,4 @@
-Playrooms Co-op 1.3.2 and Playrooms New Game Plus 1.3.0 source.
+Playrooms Co-op 1.3.6 and Playrooms New Game Plus 1.3.0 source.
 
 Both mods
   Put the BepInEx core and interop assemblies for Playrooms in a "refs" folder at the top of this repo

@@ -155,6 +155,7 @@ namespace PlayroomsCoop
             if (!p.InWorld || p.Dead || !p.Head.HasValue) return false;
             bool safe = InEventRun() ? InEventSafeArea(p.Head.Value) : p.Safe;
             if (safe) return false;
+            if (InEventRun() && p.Hidden) return false;
             if (CaughtLately(p, now)) return false;
             if (_catchCool.TryGetValue(p.Id, out float until) && now < until) return false;
             return true;
@@ -163,6 +164,7 @@ namespace PlayroomsCoop
         private static bool HostIsOut(float now)
         {
             if (_localSafe) return false;
+            if (_localHidden) return false;
             return !YouAreDown(now);
         }
 

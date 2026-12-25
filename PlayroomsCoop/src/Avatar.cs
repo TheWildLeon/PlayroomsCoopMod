@@ -297,6 +297,7 @@ namespace PlayroomsCoop
         //     if (_root != null && _root.activeSelf != v) _root.SetActive(v);
         // }
         private bool _wantVisible = true, _tooClose;
+        public float FarSince = -1f;
 
         public void SetVisible(bool v)
         {

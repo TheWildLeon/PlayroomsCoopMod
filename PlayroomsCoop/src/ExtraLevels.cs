@@ -124,7 +124,9 @@ namespace PlayroomsCoop
                     added++;
                     count += Added;
                 }
-                if (count != VanillaMax + Added) continue;
+                // this also caught the events own upgrades that have 8 levels
+                // if (count != VanillaMax + Added) continue;
+                if (count != VanillaMax + Added || !WeAddedTo(levels)) continue;
                 for (int i = VanillaMax; i < count; i++)
                 {
                     var effect = Effect(R.At(levels, i));
@@ -197,6 +199,50 @@ namespace PlayroomsCoop
         private static int Read(object dict, string key) =>
             Convert.ToBoolean(R.Call(dict, "ContainsKey", key)) ? Convert.ToInt32(R.Call(dict, "get_Item", key)) : 0;
 
+        // the event has its own longer upgrades, only the top 3 we added are ours
+        private static bool WeAddedTo(object levels)
+        {
+            var topLevel = R.At(levels, R.Count(levels) - 1);
+            var templates = R.Get(topLevel, "Templates");
+            if (R.Count(templates) != 1) return false;
+
+            var template = (UnityEngine.Object)R.At(templates, 0);
+            string templateName = template.name;
+            return templateName != null && templateName.StartsWith(EffectPrefix, StringComparison.Ordinal);
+        }
+
+        // how far the game itself lets this upgrade go
+        private static int GameMax(string id)
+        {
+            var skills = R.Get(_skills, "Skills");
+            if (!Convert.ToBoolean(R.Call(skills, "ContainsKey", id))) return VanillaMax;
+
+            var levels = R.Get(R.Call(skills, "get_Item", id), "Levels");
+            int count = R.Count(levels);
+            if (count == VanillaMax + Added && WeAddedTo(levels)) return VanillaMax;
+            return Math.Max(VanillaMax, count);
+        }
+
+        private static void PutBack(object levels, string id, int level)
+        {
+            var def = R.Call(R.Get(_skills, "Skills"), "get_Item", id);
+            R.Call(levels, "set_Item", id, level);
+            R.Call(_skills, "RemoveSkillTemplates", def);
+            R.Call(_skills, "ApplyLevelTemplates", def, level - 1);
+            Upgrades.OnLevelRestored(id, level);
+            Plugin.Log.LogInfo($"[Extra levels] {id} back to level {level}");
+        }
+
+        // older versions kept the events own levels in our statistic too, give those back once
+        private static void GiveBackEventLevels(object levels, string id, int gameMax, int level, int stored)
+        {
+            if (stored <= 0 || level < VanillaMax) return;
+
+            int realLevel = Math.Min(gameMax, VanillaMax + stored);
+            if (realLevel > level) PutBack(levels, id, realLevel);
+            R.Call(_stats, "SetStatistic", StatPrefix + id, 0);
+        }
+
         // extra levels live in a statistic
         private static void Sync()
         {
@@ -206,22 +252,40 @@ namespace PlayroomsCoop
             foreach (var id in Ids)
             {
                 string key = StatPrefix + id;
-                int level = Read(levels, id), extra = Math.Min(Added, Read(stats, key));
+                // event upgrades go to 10 by themselves, this put 9 and 10 back as 8
+                // int level = Read(levels, id), extra = Math.Min(Added, Read(stats, key));
+                int level = Read(levels, id), stored = Read(stats, key), gameMax = GameMax(id);
+                if (gameMax > VanillaMax)
+                {
+                    GiveBackEventLevels(levels, id, gameMax, level, stored);
+                    continue;
+                }
+
+                int extra = Math.Min(Added, stored);
                 if (level > VanillaMax)
                 {
                     _above.Add(id);
                     if (extra != level - VanillaMax) R.Call(_stats, "SetStatistic", key, level - VanillaMax);
                 }
-                else if (extra > 0 && _above.Contains(id)) R.Call(_stats, "SetStatistic", key, 0);
+                // didnt say anything when it cleared one
+                // else if (extra > 0 && _above.Contains(id)) R.Call(_stats, "SetStatistic", key, 0);
+                else if (extra > 0 && _above.Contains(id))
+                {
+                    R.Call(_stats, "SetStatistic", key, 0);
+                    Plugin.Log.LogInfo($"[Extra levels] {id} went down to level {level}, its {extra} extra levels are gone");
+                }
                 else if (extra > 0 && level == VanillaMax)
                 {
-                    var def = R.Call(R.Get(_skills, "Skills"), "get_Item", id);
-                    R.Call(levels, "set_Item", id, VanillaMax + extra);
-                    R.Call(_skills, "RemoveSkillTemplates", def);
-                    R.Call(_skills, "ApplyLevelTemplates", def, VanillaMax + extra - 1);
+                    // same steps, moved into PutBack so event levels use them too
+                    // var def = R.Call(R.Get(_skills, "Skills"), "get_Item", id);
+                    // R.Call(levels, "set_Item", id, VanillaMax + extra);
+                    // R.Call(_skills, "RemoveSkillTemplates", def);
+                    // R.Call(_skills, "ApplyLevelTemplates", def, VanillaMax + extra - 1);
+                    // _above.Add(id);
+                    // Upgrades.OnLevelRestored(id, VanillaMax + extra);
+                    // Plugin.Log.LogInfo($"[Extra levels] {id} back to level {VanillaMax + extra}");
+                    PutBack(levels, id, VanillaMax + extra);
                     _above.Add(id);
-                    Upgrades.OnLevelRestored(id, VanillaMax + extra);
-                    Plugin.Log.LogInfo($"[Extra levels] {id} back to level {VanillaMax + extra}");
                 }
             }
         }
@@ -229,13 +293,20 @@ namespace PlayroomsCoop
         internal static void BeforeSave()
         {
             _hidden.Clear();
-            if (!_extended || !World.Alive(_skills)) return;
+            // if (!_extended || !World.Alive(_skills)) return;
+            if (!_extended || !World.Alive(_skills) || !World.Alive(_stats)) return;
             var levels = SavedLevels();
-            if (levels == null) return;
+            // if (levels == null) return;
+            var stats = R.Get(_stats, "Statistics");
+            if (levels == null || stats == null) return;
             foreach (var id in Ids)
             {
                 int level = Read(levels, id);
-                if (level <= VanillaMax) continue;
+                // cut the events own levels out of the save too
+                // if (level <= VanillaMax) continue;
+                if (level <= VanillaMax || GameMax(id) > VanillaMax) continue;
+                // only cut what we can put back later
+                if (Read(stats, StatPrefix + id) != level - VanillaMax) continue;
                 _hidden[id] = level;
                 R.Call(levels, "set_Item", id, VanillaMax);
             }

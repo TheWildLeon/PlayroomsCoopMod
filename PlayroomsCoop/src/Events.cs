@@ -43,6 +43,8 @@ namespace PlayroomsCoop
             EventlureHooks();
             EventUseHooks();
             TwitchHooks();
+            EventRainHooks();
+            EventityHidingHooks();
         }
 
         // what kind of run we're in

@@ -19,7 +19,8 @@ namespace PlayroomsCoop
             public bool InWorld;
             public uint StateSeq; public float StateAt; public float NoStateLogged;
             public Vector3? Head;
-            public bool Dead, Safe;
+            public Vector3 HideAt;
+            public bool Dead, Safe, Hidden;
             public float CaughtAt = -99f;
             public float Noise = -1f, NoiseAt = -99f;
             public bool BroomReplay;

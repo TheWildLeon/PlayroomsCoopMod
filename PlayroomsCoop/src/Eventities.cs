@@ -10,6 +10,7 @@ namespace PlayroomsCoop
         private const string EventityT = EventGameNames.Eventity;
         private const string AnimatorT = "UnityEngine.Animator";
         private const float EventitySendEvery = 0.115f;
+        private const float EventityCheckEvery = 0.965f;
         private const float EventityListRefresh = 1.25f;
         private const float EventityCopyTimeout = 2.6f;
         private const float GuestFeetBelowHead = 1.55f;
@@ -27,11 +28,15 @@ namespace PlayroomsCoop
             public ushort Id;
             public ulong Target;
             public readonly List<int> FloatHashes = new List<int>();
+            public bool Walking;
+            public WalkSent LastWalk;
+            public ulong KnowsHidingOf;
+            public Vector3 HidingAt;
         }
 
         private static readonly Dictionary<IntPtr, HostEventity> _hostEventities = new Dictionary<IntPtr, HostEventity>();
         private static ushort _nextEventityId = 1;
-        private static float _nextEventitySend, _nextEventityListRefresh;
+        private static float _nextEventitySend, _nextEventityListRefresh, _nextEventityCheck;
         private static int _lastEventityCountSent;
         private static object _eventityInUpdate;
 
@@ -52,7 +57,17 @@ namespace PlayroomsCoop
             public float LastHeard;
             public bool Catching;
             public object Script;
+            public bool Walking;
+            public object Agent;
+            public object Audio;
+            public Vector3 HostAt;
+            public Vector3 Correction;
+            public float Born;
+            public float NextSound;
         }
+
+        // the copies' own eventity scripts, they sit in the night's list but never think for themselves
+        private static readonly HashSet<IntPtr> _copyScripts = new HashSet<IntPtr>();
 
         private static readonly Dictionary<ushort, EventityCopy> _eventityCopies = new Dictionary<ushort, EventityCopy>();
 
@@ -101,10 +116,18 @@ namespace PlayroomsCoop
             return false;
         }
 
-        internal static void EventityUpdateStarting(object eventity)
+        // tried this first, the copies had no script on at all so the heartbeat never saw them
+        // internal static void EventityUpdateStarting(object eventity)
+        // {
+        //     if (!EventitiesShared() || !_isHost) return;
+        //     _eventityInUpdate = eventity;
+        // }
+        internal static bool EventityUpdateStarting(object eventity)
         {
-            if (!EventitiesShared() || !_isHost) return;
+            if (_copyScripts.Count > 0 && _copyScripts.Contains(R.Ptr(eventity))) return false;
+            if (!EventitiesShared() || !_isHost) return true;
             _eventityInUpdate = eventity;
+            return true;
         }
 
         internal static void EventityUpdateFinished()
@@ -119,6 +142,7 @@ namespace PlayroomsCoop
 
             var eventity = KnownHostEventity(_eventityInUpdate);
             if (eventity == null) return;
+            if (GoesToHidingSpot(eventity, ref position, ref found)) return;
 
             Vector3 eventityAt = eventity.Eventity.transform.position;
             float now = Time.realtimeSinceStartup;
@@ -254,6 +278,7 @@ namespace PlayroomsCoop
             var reader = new Reader(buf, len, Protocol.HeaderSize);
             ushort id = reader.U16();
             Plugin.Log.LogInfo($"[Eventities] the host's eventity {id} caught you");
+            LeaveHidingSpotForCatch();
 
             // played no catch here, the real eventity is on the host's game
             // bool result = false;
@@ -279,6 +304,7 @@ namespace PlayroomsCoop
             if (scare == null) return null;
 
             copy.Catching = true;
+            StopWalking(copy);
             return scare;
         }
 
@@ -339,18 +365,39 @@ namespace PlayroomsCoop
             }
             foreach (var key in gone) _hostEventities.Remove(key);
 
-            if (_hostEventities.Count == 0 && _lastEventityCountSent == 0) return;
-            _lastEventityCountSent = _hostEventities.Count;
+            foreach (var eventity in _hostEventities.Values) SendWalkIfChanged(eventity);
 
-            var message = Protocol.W.Begin(Msg.EventityState);
-            message.U8((byte)Math.Min(_hostEventities.Count, 255));
-            int written = 0;
+            // sent everything every time, now walking ones only get a check now and then
+            // if (_hostEventities.Count == 0 && _lastEventityCountSent == 0) return;
+            // _lastEventityCountSent = _hostEventities.Count;
+            //
+            // var message = Protocol.W.Begin(Msg.EventityState);
+            // message.U8((byte)Math.Min(_hostEventities.Count, 255));
+            // int written = 0;
+            // foreach (var eventity in _hostEventities.Values)
+            // {
+            //     if (written == 255) break;
+            //     WriteEventity(message, eventity);
+            //     written++;
+            // }
+            // message.SendAll(SteamNet.SendUnreliable);
+            bool everything = now >= _nextEventityCheck;
+            if (everything) _nextEventityCheck = now + EventityCheckEvery;
+            if (_hostEventities.Count == 0 && _lastEventityCountSent == 0) return;
+
+            var sending = new List<HostEventity>();
             foreach (var eventity in _hostEventities.Values)
             {
-                if (written == 255) break;
-                WriteEventity(message, eventity);
-                written++;
+                if (sending.Count == 255) break;
+                if (everything || !eventity.Walking) sending.Add(eventity);
             }
+            if (!everything && sending.Count == 0) return;
+            if (everything) _lastEventityCountSent = _hostEventities.Count;
+
+            var message = Protocol.W.Begin(Msg.EventityState);
+            message.U8(everything ? (byte)1 : (byte)0);
+            message.U8((byte)sending.Count);
+            foreach (var eventity in sending) WriteEventity(message, eventity);
             message.SendAll(SteamNet.SendUnreliable);
         }
 
@@ -385,6 +432,7 @@ namespace PlayroomsCoop
             if (!InEventRun()) return;
             var reader = new Reader(buf, len, Protocol.HeaderSize);
             float now = Time.realtimeSinceStartup;
+            bool everything = reader.U8() == 1;
             int count = reader.U8();
 
             var seen = new HashSet<ushort>();
@@ -409,6 +457,7 @@ namespace PlayroomsCoop
                 copy.Target = at;
                 copy.Yaw = yaw;
                 copy.LastHeard = now;
+                if (copy.Walking) CorrectWalkingCopy(copy, at);
                 if (state != 0 && state != copy.State && copy.Animator != null)
                 {
                     copy.State = state;
@@ -416,6 +465,7 @@ namespace PlayroomsCoop
                 }
             }
 
+            if (!everything) return;
             foreach (ushort id in new List<ushort>(_eventityCopies.Keys))
             {
                 // if (!seen.Contains(id)) RemoveEventityCopy(id);
@@ -446,7 +496,8 @@ namespace PlayroomsCoop
             body.name = EventityCopyName;
             body.transform.position = at;
             body.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
-            SwitchOff(body, EventityT);
+            // the script stays on now so the heartbeat counts the copy, its Update is skipped instead
+            // SwitchOff(body, EventityT);
             SwitchOff(body, "UnityEngine.AI.NavMeshAgent");
             SwitchOffAll(body, "UnityEngine.Collider");
             int shownParts = ShowAllParts(body);
@@ -457,7 +508,9 @@ namespace PlayroomsCoop
             copy.Animator = CoopBehaviour.GenericCall(body, "GetComponentInChildren", R.T(AnimatorT));
             copy.Target = at;
             copy.Yaw = yaw;
+            copy.Born = Time.realtimeSinceStartup;
             _eventityCopies[id] = copy;
+            AddCopyToNight(copy, night);
             WakeCopySounds(copy);
             // Plugin.Log.LogInfo($"[Eventities] showing the host's eventity {id}");
             Plugin.Log.LogInfo($"[Eventities] showing the host's eventity {id} ({shownParts} hidden parts switched on)");
@@ -507,6 +560,7 @@ namespace PlayroomsCoop
         {
             if (!_eventityCopies.TryGetValue(id, out var copy)) return;
             _eventityCopies.Remove(id);
+            TakeCopyFromNight(copy);
             if (copy.Body != null) UnityEngine.Object.Destroy(copy.Body);
         }
 
@@ -526,6 +580,13 @@ namespace PlayroomsCoop
                     continue;
                 }
 
+                CopySoundsTick(copy, now);
+                if (copy.Walking)
+                {
+                    WalkingCopyTick(copy, dt);
+                    continue;
+                }
+
                 var t = copy.Body.transform;
                 t.position = Vector3.Lerp(t.position, copy.Target, smoothing);
                 t.rotation = Quaternion.Lerp(t.rotation, Quaternion.Euler(0f, copy.Yaw, 0f), smoothing);
@@ -540,6 +601,7 @@ namespace PlayroomsCoop
             _eventityInUpdate = null;
             _eventitiesToReplace = 0;
             _caughtUntil.Clear();
+            _copyScripts.Clear();
         }
     }
 }

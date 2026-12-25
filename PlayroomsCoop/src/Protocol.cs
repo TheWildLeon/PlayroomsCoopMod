@@ -78,6 +78,8 @@ namespace PlayroomsCoop
         EventUse = 68,
         TwitchShared = 69,
         EventitySound = 70,
+        EventityWalk = 71,
+        EventRainBalls = 72,
     }
 
     internal struct PoseState
@@ -171,7 +173,8 @@ namespace PlayroomsCoop
         // public const byte Version = 45;
         // public const byte Version = 46;
         // public const byte Version = 47;
-        public const byte Version = 48;
+        // public const byte Version = 48;
+        public const byte Version = 49;
         public const int HeaderSize = 6;
         public const int MaxPacket = 1 << 20;
 

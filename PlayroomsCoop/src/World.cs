@@ -136,6 +136,7 @@ namespace PlayroomsCoop
             _restQueue.Clear(); BroomReset(); SusanneReset(); RespawnReset();
             if (_eventCatchRunning) LetGoOfCatch();
             EventityReset();
+            RainReset();
             Scares.Try(RestoreDirector, "restore scares");
             Upgrades.OnDisconnected();
             Unlocks.OnDisconnected();
@@ -205,7 +206,7 @@ namespace PlayroomsCoop
             T("Susanne", () => Susanne.Try(() => SusanneTick(now, dt), "Susanne"));
             T("respawn", () => Respawn.Try(() => RespawnTick(now), "respawn"));
             T("event", () => EventSupport.Try(() => EventTick(now), "event"));
-            T("eventities", () => EventSupport.Try(() => { EventityHostTick(now); RemoveOwnEventities(now); EventityCopiesTick(now, dt); EventdropTick(now); ResetShowTick(); }, "eventities"));
+            T("eventities", () => EventSupport.Try(() => { EventityHostTick(now); RemoveOwnEventities(now); EventityCopiesTick(now, dt); EventdropTick(now); ResetShowTick(); RainTick(now); }, "eventities"));
         }
 
         private static void InstallHooks()
@@ -408,7 +409,7 @@ namespace PlayroomsCoop
         private static bool HostOnly(Msg type) =>
             type == Msg.WalletState || type == Msg.DayTime || type == Msg.Enemy || type == Msg.EnemyCaught ||
             type == Msg.EnemyNotice || type == Msg.ObjOwner || type == Msg.PitAmount ||
-            type == Msg.EventityState || type == Msg.EventityCaught;
+            type == Msg.EventityState || type == Msg.EventityCaught || type == Msg.EventityWalk;
 
         private static readonly HashSet<ulong> _warnedHostOnly = new HashSet<ulong>();
 
@@ -543,6 +544,12 @@ namespace PlayroomsCoop
                     break;
                 case Msg.EventitySound:
                     OnEventitySound(buf, len);
+                    break;
+                case Msg.EventityWalk:
+                    EventSupport.Try(() => OnEventityWalk(buf, len), "eventity walking");
+                    break;
+                case Msg.EventRainBalls:
+                    EventSupport.Try(() => OnRainBalls(buf, len), "event rain balls");
                     break;
                 case Msg.EventityState:
                     EventSupport.Try(() => OnEventityState(buf, len), "eventity positions");
@@ -686,7 +693,7 @@ namespace PlayroomsCoop
         public static void SpotMovedPostfix(object __0) => World.GameMovedSpot(__0);
         public static void DevicesHomePostfix(int __result) => World.SendDevicesHome(__result);
         public static bool EventDoorPrefix() => World.AllowEventDoor();
-        public static void EventityUpdatePrefix(object __instance) => World.EventityUpdateStarting(__instance);
+        public static bool EventityUpdatePrefix(object __instance) => World.EventityUpdateStarting(__instance);
         public static void EventityUpdatePostfix() => World.EventityUpdateFinished();
         public static bool EventityCatchPrefix(object __instance) => World.EventityCatching(__instance);
         public static void EventityTargetPostfix(ref Vector3 __0, ref bool __result) => World.ChooseEventityTarget(ref __0, ref __result);
@@ -705,6 +712,13 @@ namespace PlayroomsCoop
         public static void EventResetPostfix(bool __result) => World.EventResetFinished(__result);
         public static void EventCanResetPostfix(ref bool __result) => World.CanResetForOthers(ref __result);
         public static void EventitySpeakPostfix(object __instance, object __0, object __result) => World.EventitySpoke(__instance, __0, __result);
+        public static bool EventityNoteHidingPrefix(object __instance) => World.LetEventityNoteHiding(__instance);
+        public static void TwitchRainPrefix() => World.TwitchRainStarting();
+        public static void TwitchRainPostfix() => World.TwitchRainStarted();
+        public static void RainStartedPostfix(object __result) => World.RainStarted(__result);
+        public static void RainStepPrefix(object __instance) => World.RainStepStarting(__instance);
+        public static void RainStepPostfix() => World.RainStepFinished();
+        public static void BallRestoredPostfix(object __instance, int __0, Vector3 __1, Vector3 __2) => World.BallRestored(__instance, __0, __1, __2);
         public static bool RestartDayPrefix() => World.AllowRestartDay();
         public static void UnstuckCooldownPostfix(ref float __result) => World.OnUnstuckCooldown(ref __result);
     }
