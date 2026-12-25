@@ -7,7 +7,9 @@ namespace PlayroomsCoop
     // balls the event drops from the ceiling on its own, each game rains where its player is, so we share them
     internal static partial class World
     {
-        private const string RainRoutinePrefix = "<Rain>d__";
+        // never found it, bepinex renames these
+        // private const string RainRoutinePrefix = "<Rain>d__";
+        private const string RainRoutinePrefix = "_Rain_d__";
         private const float RainSendEvery = 0.235f;
         private const float RainLogEvery = 9.45f;
 
