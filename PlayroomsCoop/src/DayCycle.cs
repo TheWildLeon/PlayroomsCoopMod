@@ -420,91 +420,271 @@ namespace PlayroomsCoop
 
         private static ulong _pendFrom;
 
+        // moving to the others day one step at a time: end the shift, wait for night, wake up
+        private const float DayStepEvery = 0.225f;
+        private const float NightSettle = 1.5f;
+        private const float WakeAgainAfter = 12.85f;
+        private const float StuckDayLogAfter = 26.35f;
+
+        private static float _nextDayStep, _stepSince, _wakeAskedAt = -1f;
+        private static int _stepPhase = -1, _stepDay = -1;
+        private static bool _shiftEndedHere, _pausedDayLogged, _stuckDayLogged;
+
+        // started over on every message, so one lights out could wake you up twice
+        // private static void ApplyDay(int phase, int day)
+        // {
+        //     _pendFrom = Net.Sender;
+        //     if (_pendFrom == Net.HostId)
+        //     {
+        //         _hostPhase = phase;
+        //         _hostDay = day;
+        //         _hostClockAt = Time.realtimeSinceStartup;
+        //     }
+        //     _pendPhase = phase; _pendDay = day; _pendSince = Time.realtimeSinceStartup;
+        //     _pendCloseAt = -1f; _pendClosedEndsNight = false;
+        //     _dayIgnoreUntil = _pendSince + 8f;
+        //     DayPendingTick(_pendSince);
+        // }
         private static void ApplyDay(int phase, int day)
         {
-            _pendFrom = Net.Sender;
-            if (_pendFrom == Net.HostId)
+            float now = Time.realtimeSinceStartup;
+            if (Net.Sender == Net.HostId)
             {
                 _hostPhase = phase;
                 _hostDay = day;
-                _hostClockAt = Time.realtimeSinceStartup;
+                _hostClockAt = now;
             }
-            _pendPhase = phase; _pendDay = day; _pendSince = Time.realtimeSinceStartup;
-            _pendCloseAt = -1f; _pendClosedEndsNight = false;
-            _dayIgnoreUntil = _pendSince + 8f;
-            DayPendingTick(_pendSince);
+
+            bool alreadyChanging = _pendDay >= 0;
+            if (alreadyChanging && day < _pendDay) return;
+
+            _pendFrom = Net.Sender;
+            _pendPhase = phase; _pendDay = day;
+            _dayIgnoreUntil = now + 8f;
+            if (!alreadyChanging) StartDayChange(now);
+
+            DayPendingTick(now);
         }
 
+        private static void StartDayChange(float now)
+        {
+            _pendSince = now;
+            _nextDayStep = 0f;
+            _stepPhase = -1; _stepDay = -1;
+            _shiftEndedHere = false;
+            _pausedDayLogged = false;
+        }
+
+        private static void StartDayStep(int phase, int day, float now)
+        {
+            _stepPhase = phase; _stepDay = day;
+            _stepSince = now;
+            _wakeAskedAt = -1f;
+            _pendCloseAt = -1f; _pendClosedEndsNight = false;
+            _stuckDayLogged = false;
+            if (phase == DayPhase) _shiftEndedHere = false;
+        }
+
+        private static bool GameIsPaused() => Convert.ToSingle(R.GetStatic(typeof(Time), "timeScale")) <= 0.01f;
+
+        // asked for the new day once and forgot about it, so pausing in the day left you a day behind for good
+        // private static void DayPendingTick(float now)
+        // {
+        //     if (_pendDay < 0) return;
+        //     var dts = FindDayTime(now);
+        //     if (dts == null) { if (now - _pendSince > 10f) _pendDay = -1; return; }
+        //     int lp = Convert.ToInt32(R.Get(dts, "_phase"));
+        //     int ld = Convert.ToInt32(R.Get(dts, "CurrentDay"));
+        //     bool endsNight = _pendDay > ld || (_pendDay == ld && lp == 2 && (_pendPhase == 3 || _pendPhase == 0));
+        //     bool lightsOut = _pendDay == ld && lp == 0 && (_pendPhase == 1 || _pendPhase == 2);
+        //     if (!endsNight && !lightsOut) { _pendDay = -1; return; }
+        //     _dayIgnoreUntil = now + 8f;
+        //
+        //     if (CloseSurfaces(now)) return;
+        //
+        //     var term = Terminal(out var bed);
+        //     if (TerminalBusy(term))
+        //     {
+        //         if (_pendCloseAt < 0f)
+        //         {
+        //             _pendCloseAt = now;
+        //             bool night = false;
+        //             try { night = Convert.ToBoolean(R.Call(term, "IsNight")); } catch { }
+        //             // closing the computer ends a normal night, not an event night
+        //             // if (endsNight && night)
+        //             if (endsNight && night && !InEventRun())
+        //             {
+        //                 _pendClosedEndsNight = true;
+        //                 try { R.Call(term, "CloseAndEndNight"); } catch (Exception e) { Plugin.Log.LogWarning("[Day] close-and-end-night failed: " + e.Message); _pendClosedEndsNight = false; }
+        //             }
+        //             else
+        //             {
+        //                 try { R.Call(term, "Close"); } catch (Exception e) { Plugin.Log.LogWarning("[Day] closing the computer failed: " + e.Message); }
+        //             }
+        //             if (endsNight) CoopBehaviour.Notify($"{Net.NameOf(_pendFrom)} clicked Lights out: closing your computer");
+        //             return;
+        //         }
+        //         if (now - _pendCloseAt < 4f) return;
+        //         Plugin.Log.LogWarning("[Day] the computer didn't close in time; forcing it");
+        //         try { R.Call(term, "FinishClose"); } catch { }
+        //         try { R.Call(term, "ReleaseCamera"); } catch { }
+        //         try { R.Call(term, "RestoreInput"); } catch { }
+        //     }
+        //     if (_pendCloseAt >= 0f && now - _pendCloseAt < 0.6f) return;
+        //
+        //     if (endsNight)
+        //     {
+        //         if (!_pendClosedEndsNight)
+        //         {
+        //             // only knew the bed and the computer, the event night has its own ending
+        //             // bool done = false;
+        //             // if (bed != null) { try { R.Call(bed, "OnTerminalClosed", true); done = true; } catch { } }
+        //             bool done = EndEventNightHere();
+        //             // moved everyone next to whoever ended the night, didnt fit how the event sets up the day
+        //             // if (done) FollowNightEnder(_pendFrom);
+        //             if (!done && bed != null) { try { R.Call(bed, "OnTerminalClosed", true); done = true; } catch { } }
+        //             if (!done) R.Call(dts, "WakeUp");
+        //         }
+        //         Plugin.Log.LogInfo($"{Net.NameOf(_pendFrom)} clicked Lights out: starting day {_pendDay} here too");
+        //         _bedCheckAt = now + 6f;
+        //         _stationCheckAt = now + StationCheckAfter;
+        //     }
+        //     else
+        //     {
+        //         float rem0 = R.Get<float>(dts, "RemainingTime");
+        //         float dur = R.Get<float>(dts, "CurrentPhaseDuration");
+        //         R.Set(dts, "_timer", dur + 0.5f);
+        //         if (R.Get<float>(dts, "RemainingTime") > rem0 + 0.01f) R.Set(dts, "_timer", 0f);
+        //         Plugin.Log.LogInfo($"{Net.NameOf(_pendFrom)}'s shift ended: ending the shift here too");
+        //     }
+        //     _pendDay = -1;
+        // }
         private static void DayPendingTick(float now)
         {
-            if (_pendDay < 0) return;
+            if (_pendDay < 0 || now < _nextDayStep) return;
+            _nextDayStep = now + DayStepEvery;
+
             var dts = FindDayTime(now);
             if (dts == null) { if (now - _pendSince > 10f) _pendDay = -1; return; }
             int lp = Convert.ToInt32(R.Get(dts, "_phase"));
             int ld = Convert.ToInt32(R.Get(dts, "CurrentDay"));
-            bool endsNight = _pendDay > ld || (_pendDay == ld && lp == 2 && (_pendPhase == 3 || _pendPhase == 0));
-            bool lightsOut = _pendDay == ld && lp == 0 && (_pendPhase == 1 || _pendPhase == 2);
+            bool endsNight = _pendDay > ld || (_pendDay == ld && lp == NightPhase && (_pendPhase == ToDayPhase || _pendPhase == DayPhase));
+            bool lightsOut = _pendDay == ld && lp == DayPhase && (_pendPhase == ToNightPhase || _pendPhase == NightPhase);
             if (!endsNight && !lightsOut) { _pendDay = -1; return; }
             _dayIgnoreUntil = now + 8f;
 
+            if (lp != _stepPhase || ld != _stepDay) StartDayStep(lp, ld, now);
+            LogStuckDay(dts, now);
+
+            if (lp == ToNightPhase || lp == ToDayPhase) return;
             if (CloseSurfaces(now)) return;
 
             var term = Terminal(out var bed);
             if (TerminalBusy(term))
             {
-                if (_pendCloseAt < 0f)
-                {
-                    _pendCloseAt = now;
-                    bool night = false;
-                    try { night = Convert.ToBoolean(R.Call(term, "IsNight")); } catch { }
-                    // closing the computer ends a normal night, not an event night
-                    // if (endsNight && night)
-                    if (endsNight && night && !InEventRun())
-                    {
-                        _pendClosedEndsNight = true;
-                        try { R.Call(term, "CloseAndEndNight"); } catch (Exception e) { Plugin.Log.LogWarning("[Day] close-and-end-night failed: " + e.Message); _pendClosedEndsNight = false; }
-                    }
-                    else
-                    {
-                        try { R.Call(term, "Close"); } catch (Exception e) { Plugin.Log.LogWarning("[Day] closing the computer failed: " + e.Message); }
-                    }
-                    if (endsNight) CoopBehaviour.Notify($"{Net.NameOf(_pendFrom)} clicked Lights out: closing your computer");
-                    return;
-                }
-                if (now - _pendCloseAt < 4f) return;
-                Plugin.Log.LogWarning("[Day] the computer didn't close in time; forcing it");
-                try { R.Call(term, "FinishClose"); } catch { }
-                try { R.Call(term, "ReleaseCamera"); } catch { }
-                try { R.Call(term, "RestoreInput"); } catch { }
+                CloseTerminalForDay(term, endsNight, now);
+                return;
             }
             if (_pendCloseAt >= 0f && now - _pendCloseAt < 0.6f) return;
 
-            if (endsNight)
+            if (GameIsPaused())
             {
-                if (!_pendClosedEndsNight)
+                WaitForUnpause(endsNight, now);
+                return;
+            }
+
+            if (lp == DayPhase)
+            {
+                EndShiftHere(dts);
+                return;
+            }
+
+            if (_shiftEndedHere && now - _stepSince < NightSettle) return;
+            if (_wakeAskedAt >= 0f && now - _wakeAskedAt < WakeAgainAfter) return;
+            WakeUpHere(dts, bed, ld, now);
+        }
+
+        private static void CloseTerminalForDay(object term, bool endsNight, float now)
+        {
+            if (_pendCloseAt < 0f)
+            {
+                _pendCloseAt = now;
+                bool night = false;
+                try { night = Convert.ToBoolean(R.Call(term, "IsNight")); } catch { }
+                // closing the computer ends a normal night, not an event night
+                if (endsNight && night && !InEventRun())
                 {
-                    // only knew the bed and the computer, the event night has its own ending
-                    // bool done = false;
-                    // if (bed != null) { try { R.Call(bed, "OnTerminalClosed", true); done = true; } catch { } }
-                    bool done = EndEventNightHere();
-                    // moved everyone next to whoever ended the night, didnt fit how the event sets up the day
-                    // if (done) FollowNightEnder(_pendFrom);
-                    if (!done && bed != null) { try { R.Call(bed, "OnTerminalClosed", true); done = true; } catch { } }
-                    if (!done) R.Call(dts, "WakeUp");
+                    _pendClosedEndsNight = true;
+                    try { R.Call(term, "CloseAndEndNight"); } catch (Exception e) { Plugin.Log.LogWarning("[Day] close-and-end-night failed: " + e.Message); _pendClosedEndsNight = false; }
                 }
-                Plugin.Log.LogInfo($"{Net.NameOf(_pendFrom)} clicked Lights out: starting day {_pendDay} here too");
-                _bedCheckAt = now + 6f;
-                _stationCheckAt = now + StationCheckAfter;
+                else
+                {
+                    try { R.Call(term, "Close"); } catch (Exception e) { Plugin.Log.LogWarning("[Day] closing the computer failed: " + e.Message); }
+                }
+                if (endsNight) CoopBehaviour.Notify($"{Net.NameOf(_pendFrom)} clicked Lights out: closing your computer");
+                return;
             }
-            else
+            if (now - _pendCloseAt < 4f) return;
+
+            Plugin.Log.LogWarning("[Day] the computer didn't close in time; forcing it");
+            try { R.Call(term, "FinishClose"); } catch { }
+            try { R.Call(term, "ReleaseCamera"); } catch { }
+            try { R.Call(term, "RestoreInput"); } catch { }
+        }
+
+        private static void WaitForUnpause(bool endsNight, float now)
+        {
+            _stepSince = now;
+            if (_wakeAskedAt >= 0f) _wakeAskedAt = now;
+            if (_pausedDayLogged) return;
+
+            _pausedDayLogged = true;
+            string whatHappened = endsNight ? "The others moved on to the next day" : "The shift ended for the others";
+            CoopBehaviour.Notify(whatHappened + ". Unpause to catch up");
+            Plugin.Log.LogInfo($"[Day] paused here while the others went to day {_pendDay} phase {_pendPhase}; catching up after the pause");
+        }
+
+        private static void EndShiftHere(object dts)
+        {
+            float rem0 = R.Get<float>(dts, "RemainingTime");
+            float dur = R.Get<float>(dts, "CurrentPhaseDuration");
+            R.Set(dts, "_timer", dur + 0.5f);
+            if (R.Get<float>(dts, "RemainingTime") > rem0 + 0.01f) R.Set(dts, "_timer", 0f);
+            if (_shiftEndedHere) return;
+
+            _shiftEndedHere = true;
+            Plugin.Log.LogInfo($"{Net.NameOf(_pendFrom)}'s shift ended: ending the shift here too");
+        }
+
+        private static void WakeUpHere(object dts, object bed, int day, float now)
+        {
+            if (_wakeAskedAt >= 0f) Plugin.Log.LogWarning($"[Day] still night on day {day}, asking for the new day again");
+            _wakeAskedAt = now;
+
+            if (!_pendClosedEndsNight)
             {
-                float rem0 = R.Get<float>(dts, "RemainingTime");
-                float dur = R.Get<float>(dts, "CurrentPhaseDuration");
-                R.Set(dts, "_timer", dur + 0.5f);
-                if (R.Get<float>(dts, "RemainingTime") > rem0 + 0.01f) R.Set(dts, "_timer", 0f);
-                Plugin.Log.LogInfo($"{Net.NameOf(_pendFrom)}'s shift ended: ending the shift here too");
+                // only knew the bed and the computer, the event night has its own ending
+                // bool done = false;
+                // if (bed != null) { try { R.Call(bed, "OnTerminalClosed", true); done = true; } catch { } }
+                bool done = EndEventNightHere();
+                // moved everyone next to whoever ended the night, didnt fit how the event sets up the day
+                // if (done) FollowNightEnder(_pendFrom);
+                if (!done && bed != null) { try { R.Call(bed, "OnTerminalClosed", true); done = true; } catch (Exception e) { Plugin.Log.LogWarning("[Day] waking up through the bed failed: " + e.Message); } }
+                if (!done) R.Call(dts, "WakeUp");
             }
-            _pendDay = -1;
+            _pendClosedEndsNight = false;
+
+            Plugin.Log.LogInfo($"{Net.NameOf(_pendFrom)} clicked Lights out: ending the night of day {day} here too");
+            _bedCheckAt = now + 6f;
+            _stationCheckAt = now + StationCheckAfter;
+        }
+
+        private static void LogStuckDay(object dts, float now)
+        {
+            if (_stuckDayLogged || now - _stepSince < StuckDayLogAfter) return;
+            _stuckDayLogged = true;
+            bool clockStopped = Convert.ToBoolean(R.Get(dts, "_paused"));
+            Plugin.Log.LogWarning($"[Day] waiting on day {_stepDay} phase {_stepPhase} to reach day {_pendDay} (paused {GameIsPaused()}, clock stopped {clockStopped})");
         }
 
         private static float _bedCheckAt = -1f;
@@ -579,16 +759,40 @@ namespace PlayroomsCoop
 
         private static bool HostClockIsFresh(float now) => !_isHost && _hostPhase >= 0 && now - _hostClockAt < HostClockFresh;
 
+        // only held the shift on the same day, so a guest could run ahead of a paused host
+        // private static void HoldGuestShift(float now)
+        // {
+        //     if (!HostClockIsFresh(now) || _hostPhase != DayPhase) { _shiftHoldLogged = false; return; }
+        //
+        //     var dts = FindDayTime(now);
+        //     if (dts == null || !DayRunning(dts)) return;
+        //     if (Convert.ToInt32(R.Get(dts, "_phase")) != DayPhase) return;
+        //
+        //     int myDay = Convert.ToInt32(R.Get(dts, "CurrentDay"));
+        //     if (_hostDay >= 0 && myDay != _hostDay) return;
+        //
+        //     float left = R.Get<float>(dts, "RemainingTime");
+        //     if (left >= ShiftHoldLeft) return;
+        //
+        //     float shiftLength = R.Get<float>(dts, "CurrentPhaseDuration");
+        //     R.Set(dts, "_timer", shiftLength - ShiftHoldLeft);
+        //     if (_shiftHoldLogged) return;
+        //     _shiftHoldLogged = true;
+        //     Plugin.Log.LogInfo("[Day] my shift ran out first; waiting for the host's clock to end it");
+        // }
         private static void HoldGuestShift(float now)
         {
-            if (!HostClockIsFresh(now) || _hostPhase != DayPhase) { _shiftHoldLogged = false; return; }
+            if (!HostClockIsFresh(now)) { _shiftHoldLogged = false; return; }
 
             var dts = FindDayTime(now);
             if (dts == null || !DayRunning(dts)) return;
             if (Convert.ToInt32(R.Get(dts, "_phase")) != DayPhase) return;
 
             int myDay = Convert.ToInt32(R.Get(dts, "CurrentDay"));
-            if (_hostDay >= 0 && myDay != _hostDay) return;
+            if (_hostDay > myDay) return;
+
+            bool hostIsBehind = _hostDay >= 0 && _hostDay < myDay;
+            if (_hostPhase != DayPhase && !hostIsBehind) { _shiftHoldLogged = false; return; }
 
             float left = R.Get<float>(dts, "RemainingTime");
             if (left >= ShiftHoldLeft) return;
@@ -597,7 +801,8 @@ namespace PlayroomsCoop
             R.Set(dts, "_timer", shiftLength - ShiftHoldLeft);
             if (_shiftHoldLogged) return;
             _shiftHoldLogged = true;
-            Plugin.Log.LogInfo("[Day] my shift ran out first; waiting for the host's clock to end it");
+            if (hostIsBehind) CoopBehaviour.Notify($"Waiting for {Net.NameOf(Net.HostId)} to reach day {myDay}");
+            Plugin.Log.LogInfo($"[Day] my shift ran out first; waiting for the host's clock to end it (host day {_hostDay}, mine day {myDay})");
         }
 
         private static void CatchUpWithHost(object dts, int myPhase, float now)
@@ -674,7 +879,11 @@ namespace PlayroomsCoop
             if (dts == null || !DayRunning(dts)) return;
 
             int myPhase = Convert.ToInt32(R.Get(dts, "_phase"));
-            if (myPhase == phase)
+            int myDay = Convert.ToInt32(R.Get(dts, "CurrentDay"));
+            bool hostOnLaterDay = day > myDay;
+            // day 3 and day 4 looked the same as long as both were in the day, so nobody caught up
+            // if (myPhase == phase)
+            if (myPhase == phase && !hostOnLaterDay)
             {
                 _behindSince = -1f;
                 if (Math.Abs(R.Get<float>(dts, "_timer") - timer) > ClockSlack) R.Set(dts, "_timer", timer);
