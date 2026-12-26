@@ -77,7 +77,7 @@ namespace PlayroomsCoop
             _avatars.Clear();
         }
 
-        // other players hide while our camera is this close to their head
+        // bubble around other players, they hide while our camera is inside it
         private const float HideCloserThan = 0.615f;
         private const float ShowFartherThan = 0.835f;
 
@@ -99,10 +99,15 @@ namespace PlayroomsCoop
         [HideFromIl2Cpp]
         private void HideIfTooClose(Avatar av, Component myCamera, float now)
         {
-            if (myCamera == null || !av.HasPose) { av.SetTooClose(false); return; }
+            // showed them again when there was no camera for a frame, and only looked at the head so bodies still showed
+            // if (myCamera == null || !av.HasPose) { av.SetTooClose(false); return; }
+            //
+            // Vector3 between = av.HeadPosition - myCamera.transform.position;
+            // float distance = Mathf.Sqrt(between.sqrMagnitude);
+            if (!av.HasPose) { av.SetTooClose(false); return; }
+            if (myCamera == null) return;
 
-            Vector3 between = av.HeadPosition - myCamera.transform.position;
-            float distance = Mathf.Sqrt(between.sqrMagnitude);
+            float distance = av.DistanceFromBody(myCamera.transform.position);
             if (distance < HideCloserThan)
             {
                 av.FarSince = -1f;

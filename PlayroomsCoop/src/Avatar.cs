@@ -39,7 +39,9 @@ namespace PlayroomsCoop
 
         public Vector3 HeadPosition => _root != null ? _root.transform.position : Vector3.zero;
         public bool Alive => _root != null;
-        public bool HasPose => _hasPose && _root != null && _root.activeSelf;
+        // hiding them up close counted as having no pose, so the next frame showed them again
+        // public bool HasPose => _hasPose && _root != null && _root.activeSelf;
+        public bool HasPose => _hasPose && _root != null && _wantVisible;
 
         public Avatar(string label, Color color, bool isLocal, float glow)
         {
@@ -311,6 +313,18 @@ namespace PlayroomsCoop
             if (_tooClose == close) return;
             _tooClose = close;
             ShowOrHide();
+        }
+
+        // how far a spot is from their body, anywhere from head to feet
+        public float DistanceFromBody(Vector3 spot)
+        {
+            Vector3 head = HeadPosition;
+            float feetHeight = head.y - _eyeH;
+            float closestHeight = Mathf.Clamp(spot.y, feetHeight, head.y);
+
+            Vector3 closestOnBody = new Vector3(head.x, closestHeight, head.z);
+            Vector3 between = spot - closestOnBody;
+            return Mathf.Sqrt(between.sqrMagnitude);
         }
 
         private void ShowOrHide()
