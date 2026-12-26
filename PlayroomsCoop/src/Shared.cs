@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace PlayroomsCoop
 {
-    internal static class Shared
+    internal static partial class Shared
     {
         private enum Kind : byte { Robot = 1, Vacuum = 2, Station = 3 }
 
@@ -27,6 +27,7 @@ namespace PlayroomsCoop
             public float ClaimSentAt = -99f;
             public float KeepCountUntil = -99f;
             public bool OverfullLogged;
+            public RobotNews SentNews;
         }
 
         private const string RobotT = "TwoPixels.Ball.RobotVacuum";
@@ -157,6 +158,7 @@ namespace PlayroomsCoop
             var rb = Body(o);
             if (rb != null) R.Set(rb, "isKinematic", o.OrigKinematic);
             ((Behaviour)o.Ref).enabled = true;
+            if (o.Kind == Kind.Robot) CarryOn(o);
         }
 
         // count on screen for the ones another player runs
@@ -248,6 +250,7 @@ namespace PlayroomsCoop
                 o.ByCarry = false; o.OwnerSince = now;
                 var wr = Begin(Msg.ObjRelease, o);
                 WritePose(wr, ((Component)o.Ref).transform); wr.I32(Stored(o)); wr.U8(Flag(o) ? (byte)1 : (byte)0);
+                WriteNews(wr, NewsOf(o));
                 wr.SendAll(SteamNet.SendReliable);
             }
             if (!_isHost && o.ByCarry && !carried && now - o.LastCarried > 2.5f)
@@ -255,6 +258,7 @@ namespace PlayroomsCoop
                 var t0 = ((Component)o.Ref).transform;
                 var w0 = Begin(Msg.ObjRelease, o);
                 WritePose(w0, t0); w0.I32(Stored(o)); w0.U8(Flag(o) ? (byte)1 : (byte)0);
+                WriteNews(w0, NewsOf(o));
                 w0.SendAll(SteamNet.SendReliable);
                 Plugin.Log.LogInfo($"[Objects] put down {o.Kind} {o.Index}: handed back to the host");
                 o.Owner = Net.HostId; o.ByCarry = false; o.OwnerSince = now;
@@ -267,13 +271,19 @@ namespace PlayroomsCoop
             var t = ((Component)o.Ref).transform;
             var pos = t.position; var e = t.eulerAngles;
             int stored = Stored(o); bool flag = Flag(o);
-            bool changed = carried != o.SentCarried || stored != o.SentStored || flag != o.SentFlag ||
+            var news = NewsOf(o);
+            // only sent where it was, the other games never knew which station it had
+            // bool changed = carried != o.SentCarried || stored != o.SentStored || flag != o.SentFlag ||
+            //                Dist2(pos, o.SentPos) > 0.0001f || Dist2(e, o.SentEuler) > 0.25f;
+            bool changed = carried != o.SentCarried || stored != o.SentStored || flag != o.SentFlag || !SameNews(news, o.SentNews) ||
                            Dist2(pos, o.SentPos) > 0.0001f || Dist2(e, o.SentEuler) > 0.25f;
             if (!changed && now - o.SentAt < 1f) return;
             o.SentPos = pos; o.SentEuler = e; o.SentStored = stored; o.SentFlag = flag; o.SentCarried = carried; o.SentAt = now;
+            o.SentNews = news;
             var w = Begin(Msg.ObjState, o);
             w.F32(now); WritePose(w, t); w.I32(stored); w.U8(flag ? (byte)1 : (byte)0); w.U8(carried ? (byte)1 : (byte)0);
             w.F32(Battery(o));
+            WriteNews(w, news);
             w.SendAll(SteamNet.SendUnreliable);
         }
 
@@ -369,6 +379,7 @@ namespace PlayroomsCoop
         {
             var w = Begin(Msg.ObjFinal, o);
             WritePose(w, ((Component)o.Ref).transform); w.I32(Stored(o)); w.U8(Flag(o) ? (byte)1 : (byte)0); w.F32(Battery(o));
+            WriteNews(w, NewsOf(o));
             w.SendAll(SteamNet.SendReliable);
         }
 
@@ -522,12 +533,21 @@ namespace PlayroomsCoop
                     int stored = r.I32(); bool flag = r.U8() == 1;
                     bool carried = type == Msg.ObjState && r.Remaining > 0 && r.U8() == 1;
                     float battery = type == Msg.ObjState && r.Remaining >= 4 ? r.F32() : -1f;
+                    var news = ReadNews(o, ref r);
                     if (type == Msg.ObjRelease)
                     {
                         o.Owner = Net.HostId; o.ByCarry = false; o.OwnerSince = now; o.Samples.Clear(); o.HasPose = false;
                         if (!_isHost) return;
                         Feature.Try(() =>
                         {
+                            // robots go in place first, they carry on once unfrozen
+                            if (o.Kind == Kind.Robot)
+                            {
+                                var robotTransform = ((Component)o.Ref).transform;
+                                robotTransform.position = pos;
+                                robotTransform.rotation = Quaternion.Euler(euler.x, euler.y, euler.z);
+                                TakeNews(o, news);
+                            }
                             Unfreeze(o);
                             if (o.Kind == Kind.Vacuum) R.Call(o.Ref, "TeleportTo", pos, Quaternion.Euler(euler.x, euler.y, euler.z));
                             else if (o.Kind == Kind.Station)
@@ -555,6 +575,7 @@ namespace PlayroomsCoop
                     if (o.Samples.Count > 0 && Dist2(pos, o.Samples[o.Samples.Count - 1].p) > 25f) o.Samples.Clear();
                     int at = o.Samples.Count;
                     while (at > 0 && o.Samples[at - 1].t > sentAt) at--;
+                    bool newest = at == o.Samples.Count;
                     o.Samples.Insert(at, (sentAt, pos, rot));
                     if (o.Samples.Count > 20) o.Samples.RemoveAt(0);
                     o.HasPose = true; o.LastState = now;
@@ -581,6 +602,7 @@ namespace PlayroomsCoop
                         if (battery >= 0f && o.Kind == Kind.Robot) R.Set(o.Ref, "BatteryFraction", battery);
                         if (!o.HasFlag || Flag(o) != flag) SetFlag(o, flag, false);
                         o.MirroredFlag = flag; o.HasFlag = true;
+                        if (newest) TakeNews(o, news);
                     }, "mirror");
                     break;
                 }
@@ -643,6 +665,7 @@ namespace PlayroomsCoop
                     var pos = new Vector3(r.F32(), r.F32(), r.F32());
                     var euler = new Vector3(r.F32(), r.F32(), r.F32());
                     int stored = r.I32(); bool flag = r.U8() == 1; float battery = r.F32();
+                    var news = ReadNews(o, ref r);
                     if (Net.Sender != o.PrevOwner && !(_isHost && o.Mine && now - o.OwnerSince < 3f)) break;
                     Feature.Try(() =>
                     {
@@ -652,6 +675,7 @@ namespace PlayroomsCoop
                             {
                                 var t = ((Component)o.Ref).transform;
                                 t.position = pos; t.rotation = Quaternion.Euler(euler.x, euler.y, euler.z);
+                                TakeNews(o, news);
                             }
                             SetStored(o, stored + o.HeldDelta); o.HeldDelta = 0; o.WaitFinalUntil = 0f;
                             if (Flag(o) != flag) SetFlag(o, flag, true);
