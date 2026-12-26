@@ -46,7 +46,7 @@ namespace PlayroomsCoop
         private static readonly Dictionary<IntPtr, Mover> _moving = new Dictionary<IntPtr, Mover>();
         private sealed class Puppet
         {
-            public object Spot, Ball, Body; public bool OrigKinematic, Shown; public float LastUpdate, Created, Radius = 0.1f;
+            public object Spot, Ball, Body; public bool OrigKinematic, Shown; public float LastUpdate, Created, Radius = 0.1f, AwakeSince;
             public Vector3 Target, LastShown;
             public readonly List<(float t, Vector3 p)> Samples = new List<(float, Vector3)>();
         }
@@ -134,6 +134,8 @@ namespace PlayroomsCoop
             if (_proxy != null) { UnityEngine.Object.Destroy(_proxy); _proxy = null; }
             _pendingTakes.Clear(); _outTaken.Clear(); _outPits.Clear(); _outPitAdds.Clear();
             _restQueue.Clear(); BroomReset(); SusanneReset(); RespawnReset();
+            foreach (var pp in _puppets.Values) ReleasePuppet(pp);
+            _puppets.Clear();
             if (_eventCatchRunning) LetGoOfCatch();
             EventityReset();
             RainReset();

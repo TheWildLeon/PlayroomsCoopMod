@@ -290,6 +290,7 @@ namespace PlayroomsCoop
                     R.Set(pp.Body, "isKinematic", true);
                 }
                 ((Component)ball).transform.position = pos;
+                Step(() => KeepBallAwake(pp), "keep ball awake");
                 _puppets[p] = pp;
                 return pp;
             }
@@ -374,8 +375,36 @@ namespace PlayroomsCoop
             try { _recentPuppet[p] = Time.realtimeSinceStartup; } catch { }
         }
 
+        // stops the game putting balls to sleep while we move them
+        private static void KeepBallAwake(Puppet pp)
+        {
+            pp.AwakeSince = R.Get<float>(pp.Ball, "ActivatedAtTime");
+            R.Set(pp.Ball, "ActivatedAtTime", float.MaxValue);
+        }
+
+        private static void LetBallSleep(Puppet pp)
+        {
+            if (!Alive(pp.Ball)) return;
+            R.Set(pp.Ball, "ActivatedAtTime", pp.AwakeSince);
+        }
+
+        // graphics changes put them to sleep anyway
+        private static void SettleSleepingBall(Puppet pp)
+        {
+            if (!Alive(pp.Ball) || !Alive(_ballService)) return;
+            if (R.Get<bool>(pp.Ball, "IsActive")) return;
+            if (R.Get<bool>(pp.Spot, "IsCollected")) return;
+            if (!R.Same(R.Get(pp.Ball, "Owner"), pp.Spot)) return;
+
+            var ballAt = ((Component)pp.Ball).transform.position;
+            R.Call(_ballService, "RemoveDormant", pp.Spot);
+            R.Set(pp.Spot, "Position", ballAt);
+            R.Call(_ballService, "RegisterDormant", pp.Spot);
+        }
+
         private static void RestoreBody(Puppet pp)
         {
+            Step(() => LetBallSleep(pp), "let ball sleep");
             try { if (pp.Body != null && Alive(pp.Ball)) R.Set(pp.Body, "isKinematic", SafeBool(pp.Ball, "IsActive") ? false : pp.OrigKinematic); } catch { }
         }
 
@@ -417,6 +446,7 @@ namespace PlayroomsCoop
         private static void ReleasePuppet(Puppet pp)
         {
             RestoreBody(pp);
+            Step(() => SettleSleepingBall(pp), "settle ball");
             try { _recentPuppet[R.Ptr(pp.Spot)] = Time.realtimeSinceStartup; } catch { }
         }
     }
