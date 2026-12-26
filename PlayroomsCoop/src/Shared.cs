@@ -25,6 +25,8 @@ namespace PlayroomsCoop
             public bool MirroredFlag; public bool HasFlag;
             public float LastState;
             public float ClaimSentAt = -99f;
+            public float KeepCountUntil = -99f;
+            public bool OverfullLogged;
         }
 
         private const string RobotT = "TwoPixels.Ball.RobotVacuum";
@@ -157,6 +159,50 @@ namespace PlayroomsCoop
             ((Behaviour)o.Ref).enabled = true;
         }
 
+        // count on screen for the ones another player runs
+        private const float RedrawEvery = 0.135f;
+        private static float _nextRedraw;
+
+        private static void RedrawCount(Obj o)
+        {
+            if (o.Kind == Kind.Station) return;
+
+            var statusDisplay = R.Get(o.Ref, "_statusDisplay");
+            if (!World.Alive(statusDisplay)) return;
+
+            R.Call(o.Ref, "RefreshStatusDisplay", false);
+        }
+
+        // balls you put in, the owner has to hear about them
+        private const float KeepCountFor = 1.235f;
+
+        private static void SendNewBalls(Obj o, float now)
+        {
+            if (o.MirroredStored == int.MinValue) return;
+
+            int stored = Stored(o);
+            int added = stored - o.MirroredStored;
+            if (added == 0) return;
+
+            var w = Begin(Msg.ObjDelta, o);
+            w.I32(added);
+            Net.SendTo(o.Owner, w, SteamNet.SendReliable);
+            o.MirroredStored = stored;
+            if (added > 0) o.KeepCountUntil = now + KeepCountFor;
+        }
+
+        private static void LogIfOverfull(Obj o)
+        {
+            if (o.Kind != Kind.Vacuum) return;
+
+            int stored = Stored(o);
+            int capacity = Convert.ToInt32(R.Get(o.Ref, "Capacity"));
+            bool overfull = stored > capacity;
+            if (overfull && !o.OverfullLogged)
+                Plugin.Log.LogWarning($"[Objects] {o.Kind} {o.Index} has {stored} balls but only {capacity} fit here (runs on {Net.NameOf(o.Owner)}'s game)");
+            o.OverfullLogged = overfull;
+        }
+
         public static void Tick(float now, float dt)
         {
             if (!_connected || !Feature.Enabled) return;
@@ -166,13 +212,19 @@ namespace PlayroomsCoop
                 bool send = now >= _nextSend, carrySend = now >= _nextCarrySend;
                 if (send) _nextSend = now + 0.1f;
                 if (carrySend) _nextCarrySend = now + 0.033f;
+                bool redraw = now >= _nextRedraw;
+                if (redraw) _nextRedraw = now + RedrawEvery;
 
                 foreach (var o in _objs.Values)
                 {
                     if (!World.Alive(o.Ref)) continue;
                     if (o.Owner != Net.Me && o.Owner != Net.HostId && Net.Get(o.Owner) == null) { o.Owner = Net.HostId; o.ByCarry = false; o.OwnerSince = now; o.Samples.Clear(); o.HasPose = false; }
                     if (o.Mine) TickOwned(o, now, send, carrySend);
-                    else TickMirror(o, now, dt);
+                    else
+                    {
+                        TickMirror(o, now, dt);
+                        if (redraw && !o.Mine) RedrawCount(o);
+                    }
                 }
                 if (_isHost && now >= _nextAssign) { _nextAssign = now + 2f; AssignOwners(now); }
             }, "tick");
@@ -252,15 +304,17 @@ namespace PlayroomsCoop
                     var w = Begin(Msg.ObjFlag, o); w.U8(f ? (byte)1 : (byte)0); Net.SendTo(o.Owner, w, SteamNet.SendReliable);
                 }
             }
-            if (o.MirroredStored != int.MinValue)
-            {
-                int s = Stored(o);
-                if (s != o.MirroredStored)
-                {
-                    var w = Begin(Msg.ObjDelta, o); w.I32(s - o.MirroredStored); Net.SendTo(o.Owner, w, SteamNet.SendReliable);
-                    o.MirroredStored = s;
-                }
-            }
+            // same thing, moved into SendNewBalls so it can also run right before a new count comes in
+            // if (o.MirroredStored != int.MinValue)
+            // {
+            //     int s = Stored(o);
+            //     if (s != o.MirroredStored)
+            //     {
+            //         var w = Begin(Msg.ObjDelta, o); w.I32(s - o.MirroredStored); Net.SendTo(o.Owner, w, SteamNet.SendReliable);
+            //         o.MirroredStored = s;
+            //     }
+            // }
+            SendNewBalls(o, now);
 
             if (!o.HasPose || o.Samples.Count == 0) return;
             var smp = o.Samples;
@@ -512,8 +566,18 @@ namespace PlayroomsCoop
                             var rb = Body(o);
                             if (rb != null && !Convert.ToBoolean(R.Get(rb, "isKinematic"))) R.Set(rb, "isKinematic", true);
                         }
-                        if (Stored(o) != stored) SetStored(o, stored);
-                        o.MirroredStored = stored;
+                        // an old count could land right after you put balls in, the vacuum looked empty again and took more than fits
+                        // if (Stored(o) != stored) SetStored(o, stored);
+                        // o.MirroredStored = stored;
+                        SendNewBalls(o, now);
+                        bool oldCount = now < o.KeepCountUntil && stored < o.MirroredStored;
+                        if (!oldCount)
+                        {
+                            bool countChanged = Stored(o) != stored;
+                            if (countChanged) SetStored(o, stored);
+                            o.MirroredStored = stored;
+                            if (countChanged) LogIfOverfull(o);
+                        }
                         if (battery >= 0f && o.Kind == Kind.Robot) R.Set(o.Ref, "BatteryFraction", battery);
                         if (!o.HasFlag || Flag(o) != flag) SetFlag(o, flag, false);
                         o.MirroredFlag = flag; o.HasFlag = true;
