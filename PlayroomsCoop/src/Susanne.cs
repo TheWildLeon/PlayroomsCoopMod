@@ -201,6 +201,7 @@ namespace PlayroomsCoop
         {
             if (s.Frozen) return;
             s.Frozen = true;
+            LetOtherScaresPlay(s);
             ((Behaviour)s.Ref).enabled = false;
             var anim = R.Get(s.Ref, "animator");
             if (anim != null)
@@ -208,6 +209,23 @@ namespace PlayroomsCoop
                 try { s.OrigRootMotion = R.Get<bool>(anim, "applyRootMotion"); R.Set(anim, "applyRootMotion", false); } catch { }
             }
             s.ShownVisible = s.Visible = SusVisible(s);
+        }
+
+        // the hall monitor blocks every other scare while shes out, freezing her left it blocked
+        private static void LetOtherScaresPlay(Sus s)
+        {
+            if (s.Kind != 0) return;
+
+            try
+            {
+                bool wasOutHere = !SusIdle(s, SusPhase(s));
+                R.Call(s.Ref, "ReleaseStage");
+                if (wasOutHere) Plugin.Log.LogInfo("[Susanne] the hall monitor was out here too, other scares can play again");
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning("[Susanne] letting other scares play again failed: " + e.Message);
+            }
         }
 
         private static void Unfreeze(Sus s, int phase, bool visible, bool done)
