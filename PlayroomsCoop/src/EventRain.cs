@@ -21,8 +21,7 @@ namespace PlayroomsCoop
         }
 
         private static readonly Dictionary<string, List<RainBall>> _rainToSend = new Dictionary<string, List<RainBall>>();
-        private static readonly HashSet<IntPtr> _twitchRains = new HashSet<IntPtr>();
-        private static bool _inSharedRain, _startingTwitchRain, _applyingRain;
+        private static bool _inSharedRain, _applyingRain;
         private static float _nextRainSend, _nextRainLog;
         private static int _rainSent, _rainReceived, _rainShown, _rainAlreadyHere;
 
@@ -32,26 +31,35 @@ namespace PlayroomsCoop
             var roomType = R.T(RoomObjectT);
             if (rainType == null || roomType == null) return;
 
-            R.Patch(rainType, "RainBalls", 2, typeof(Hooks), nameof(Hooks.TwitchRainPrefix), nameof(Hooks.TwitchRainPostfix));
-            R.Patch(rainType, "Rain", 6, typeof(Hooks), null, nameof(Hooks.RainStartedPostfix));
+            R.Patch(rainType, "RainBalls", 2, typeof(Hooks), nameof(Hooks.TwitchRainPrefix), null);
             var rainRoutine = FindNestedType(rainType, RainRoutinePrefix);
             R.Patch(rainRoutine, "MoveNext", 0, typeof(Hooks), nameof(Hooks.RainStepPrefix), nameof(Hooks.RainStepPostfix));
             R.Patch(roomType, "RestoreCollectedBall", 3, typeof(Hooks), null, nameof(Hooks.BallRestoredPostfix));
         }
 
-        // twitch rain already plays on every game, so it isn't shared again
-        internal static void TwitchRainStarting() => _startingTwitchRain = true;
-        internal static void TwitchRainStarted() => _startingTwitchRain = false;
+        // left twitch rain out, but every game picked different balls to drop so the floors didnt match
+        // internal static void TwitchRainStarting() => _startingTwitchRain = true;
+        // internal static void TwitchRainStarted() => _startingTwitchRain = false;
+        //
+        // internal static void RainStarted(object routine)
+        // {
+        //     if (!_startingTwitchRain || routine == null) return;
+        //     _twitchRains.Add(R.Ptr(routine));
+        // }
+        //
+        // internal static void RainStepStarting(object routine)
+        // {
+        //     _inSharedRain = routine != null && !_twitchRains.Contains(R.Ptr(routine));
+        // }
+        internal static void RainStepStarting(object routine) => _inSharedRain = routine != null;
 
-        internal static void RainStarted(object routine)
+        // twitch rain falls on every player, so each game only drops its part of it
+        internal static void ShareOutTwitchRain(ref int balls)
         {
-            if (!_startingTwitchRain || routine == null) return;
-            _twitchRains.Add(R.Ptr(routine));
-        }
-
-        internal static void RainStepStarting(object routine)
-        {
-            _inSharedRain = routine != null && !_twitchRains.Contains(R.Ptr(routine));
+            if (!_connected || balls <= 0) return;
+            int players = Net.WorkSplit().Count;
+            if (players < 2) return;
+            balls = (balls + players - 1) / players;
         }
 
         internal static void RainStepFinished() => _inSharedRain = false;
@@ -167,9 +175,7 @@ namespace PlayroomsCoop
         private static void RainReset()
         {
             _rainToSend.Clear();
-            _twitchRains.Clear();
             _inSharedRain = false;
-            _startingTwitchRain = false;
         }
     }
 }

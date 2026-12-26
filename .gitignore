@@ -1,0 +1,5 @@
+bin/
+obj/
+refs/
+nuget.config
+private/

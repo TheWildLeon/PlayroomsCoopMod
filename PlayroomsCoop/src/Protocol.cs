@@ -80,6 +80,10 @@ namespace PlayroomsCoop
         EventitySound = 70,
         EventityWalk = 71,
         EventRainBalls = 72,
+        TwitchRobotAsk = 73,
+        TwitchRobot = 74,
+        GoldenBall = 75,
+        GoldenBallTaken = 76,
     }
 
     internal struct PoseState

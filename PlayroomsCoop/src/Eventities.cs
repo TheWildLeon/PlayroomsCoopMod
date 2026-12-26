@@ -517,7 +517,7 @@ namespace PlayroomsCoop
             return copy;
         }
 
-        private static GameObject AsGameObjectFrom(object thing)
+        internal static GameObject AsGameObjectFrom(object thing)
         {
             if (thing == null) return null;
             return thing as GameObject ?? (GameObject)Activator.CreateInstance(typeof(GameObject), R.Ptr(thing));

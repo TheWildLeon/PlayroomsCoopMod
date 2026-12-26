@@ -29,6 +29,7 @@ namespace PlayroomsCoop
                 var voice = voiceType != null ? R.GetStatic(voiceType, "_instance") : null;
                 bool talking = voice != null && R.Get<bool>(voice, "_registered");
                 if (talking) radius = Math.Max(radius, R.Get<float>(voice, "NoiseRadius"));
+                radius = Math.Max(radius, TwitchNoiseRadius());
                 return true;
             }
             catch (Exception e)

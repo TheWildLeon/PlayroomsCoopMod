@@ -28,6 +28,7 @@ namespace PlayroomsCoop
             public float KeepCountUntil = -99f;
             public bool OverfullLogged;
             public RobotNews SentNews;
+            public bool FromTwitch;
         }
 
         private const string RobotT = "TwoPixels.Ball.RobotVacuum";
@@ -56,6 +57,7 @@ namespace PlayroomsCoop
         public static void OnDisconnected()
         {
             _connected = false;
+            Feature.Try(RemoveTwitchCopies, "remove twitch robots");
             foreach (var o in _objs.Values) Feature.Try(() => Unfreeze(o), "unfreeze");
             _objs.Clear();
         }
@@ -80,7 +82,7 @@ namespace PlayroomsCoop
                     return;
                 }
                 if (_objs.TryGetValue(key, out var o)) { o.Ref = r; return; }
-                _objs[key] = new Obj { Kind = kind, Index = index, Ref = r, Owner = Net.HostId, OwnerSince = Time.realtimeSinceStartup };
+                _objs[key] = new Obj { Kind = kind, Index = index, Ref = r, Owner = Net.HostId, OwnerSince = Time.realtimeSinceStartup, FromTwitch = IsFromTwitch(kind, r) };
             }
             foreach (var r in R.FindAll(R.T(RobotT))) Add(Kind.Robot, r, Convert.ToInt32(R.Get(r, "robotIndex")));
             foreach (var v in R.FindAll(R.T(VacuumT))) Add(Kind.Vacuum, v, Convert.ToInt32(R.Get(v, "DeviceIndex")));
@@ -219,15 +221,17 @@ namespace PlayroomsCoop
 
                 foreach (var o in _objs.Values)
                 {
-                    if (!World.Alive(o.Ref)) continue;
+                    if (!World.Alive(o.Ref) || StillSettingUp(o)) continue;
                     if (o.Owner != Net.Me && o.Owner != Net.HostId && Net.Get(o.Owner) == null) { o.Owner = Net.HostId; o.ByCarry = false; o.OwnerSince = now; o.Samples.Clear(); o.HasPose = false; }
                     if (o.Mine) TickOwned(o, now, send, carrySend);
                     else
                     {
                         TickMirror(o, now, dt);
                         if (redraw && !o.Mine) RedrawCount(o);
+                        NoticeRobotLeft(o, now);
                     }
                 }
+                RemoveRobotsThatLeft();
                 if (_isHost && now >= _nextAssign) { _nextAssign = now + 2f; AssignOwners(now); }
             }, "tick");
         }
@@ -349,6 +353,7 @@ namespace PlayroomsCoop
         {
             foreach (var o in _objs.Values)
             {
+                if (o.FromTwitch) continue;
                 if (o.Kind != Kind.Robot || o.ByCarry || !World.Alive(o.Ref) || now - o.OwnerSince < 8f) continue;
                 if (o.Mine && Carried(o)) continue;
                 var at = ((Component)o.Ref).transform.position;
@@ -506,11 +511,18 @@ namespace PlayroomsCoop
             if (!Feature.Enabled) return;
             var r = new Reader(buf, len, Protocol.HeaderSize);
             var key = ((Kind)r.U8(), r.I32());
+            if (type == Msg.TwitchRobot)
+            {
+                OnTwitchRobot(key, ref r);
+                return;
+            }
             if (!_objs.TryGetValue(key, out var o) || !World.Alive(o.Ref))
             {
+                if (AskedAboutRobot(key, Time.realtimeSinceStartup)) return;
                 Scan(Time.realtimeSinceStartup);
                 if (!_objs.TryGetValue(key, out o))
                 {
+                    if (type == Msg.ObjState) AskAboutRobot(key, Time.realtimeSinceStartup);
                     if (_missingWarned.Add(key)) Plugin.Log.LogWarning($"[Objects] {Net.NameOf(Net.Sender)}'s {key.Item1} {key.Item2} isn't in this world");
                     return;
                 }
@@ -570,7 +582,7 @@ namespace PlayroomsCoop
                         o.Owner = Net.Sender; o.ByCarry = true; o.OwnerSince = now; o.Samples.Clear();
                         Feature.Try(() => Freeze(o), "freeze");
                     }
-                    if (o.Mine || Net.Sender != o.Owner) return;
+                    if (o.Mine || Net.Sender != o.Owner || StillSettingUp(o)) return;
                     var rot = Quaternion.Euler(euler.x, euler.y, euler.z);
                     if (o.Samples.Count > 0 && Dist2(pos, o.Samples[o.Samples.Count - 1].p) > 25f) o.Samples.Clear();
                     int at = o.Samples.Count;
@@ -615,6 +627,9 @@ namespace PlayroomsCoop
                     if (o.Kind == Kind.Robot && !o.Mine) Feature.Try(() => PlayLine(o, name, interrupt, length, subtitle, table), "robot voice line");
                     break;
                 }
+                case Msg.TwitchRobotAsk:
+                    Feature.Try(() => AnswerAboutRobot(o), "tell about twitch robot");
+                    break;
                 case Msg.ObjClaim:
                 {
                     ulong from = Net.Sender;

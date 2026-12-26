@@ -39,5 +39,7 @@ namespace PlayroomsCoop
         internal const string TwitchEventity = "Elf";
         internal const string TwitchScareEventity = "ScareElf";
         internal const string TwitchEventdrop = "GiftDrop";
+        internal const string TwitchHelpers = "GingerbreadSwarm";
+        internal const string EventHelpers = "TwoPixels.BackroomCleaner.SeasonalGingerbreadSwarm";
     }
 }

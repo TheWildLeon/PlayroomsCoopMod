@@ -139,6 +139,7 @@ namespace PlayroomsCoop
             if (_eventCatchRunning) LetGoOfCatch();
             EventityReset();
             RainReset();
+            GoldReset();
             Scares.Try(RestoreDirector, "restore scares");
             Upgrades.OnDisconnected();
             Unlocks.OnDisconnected();
@@ -208,7 +209,7 @@ namespace PlayroomsCoop
             T("Susanne", () => Susanne.Try(() => SusanneTick(now, dt), "Susanne"));
             T("respawn", () => Respawn.Try(() => RespawnTick(now), "respawn"));
             T("event", () => EventSupport.Try(() => EventTick(now), "event"));
-            T("eventities", () => EventSupport.Try(() => { EventityHostTick(now); RemoveOwnEventities(now); EventityCopiesTick(now, dt); EventdropTick(now); ResetShowTick(); RainTick(now); }, "eventities"));
+            T("eventities", () => EventSupport.Try(() => { EventityHostTick(now); RemoveOwnEventities(now); EventityCopiesTick(now, dt); EventdropTick(now); ResetShowTick(); RainTick(now); GoldTick(now); }, "eventities"));
         }
 
         private static void InstallHooks()
@@ -533,6 +534,8 @@ namespace PlayroomsCoop
                 case Msg.RobotSay:
                 case Msg.ObjOwner:
                 case Msg.ObjFinal:
+                case Msg.TwitchRobotAsk:
+                case Msg.TwitchRobot:
                     Shared.Handle(type, buf, len);
                     break;
                 case Msg.DevicesHome:
@@ -552,6 +555,12 @@ namespace PlayroomsCoop
                     break;
                 case Msg.EventRainBalls:
                     EventSupport.Try(() => OnRainBalls(buf, len), "event rain balls");
+                    break;
+                case Msg.GoldenBall:
+                    EventSupport.Try(() => OnGoldenBall(buf, len), "golden ball");
+                    break;
+                case Msg.GoldenBallTaken:
+                    EventSupport.Try(() => OnGoldenBallTaken(buf, len), "golden ball taken");
                     break;
                 case Msg.EventityState:
                     EventSupport.Try(() => OnEventityState(buf, len), "eventity positions");
@@ -715,9 +724,9 @@ namespace PlayroomsCoop
         public static void EventCanResetPostfix(ref bool __result) => World.CanResetForOthers(ref __result);
         public static void EventitySpeakPostfix(object __instance, object __0, object __result) => World.EventitySpoke(__instance, __0, __result);
         public static bool EventityNoteHidingPrefix(object __instance) => World.LetEventityNoteHiding(__instance);
-        public static void TwitchRainPrefix() => World.TwitchRainStarting();
-        public static void TwitchRainPostfix() => World.TwitchRainStarted();
-        public static void RainStartedPostfix(object __result) => World.RainStarted(__result);
+        public static void TwitchRobotPostfix(object __result) => Shared.TwitchRobotMade(__result);
+        public static void GoldenBallPostfix(object __result, Vector3 __0, Vector3 __1) => World.GoldenBallMade(__result, __0, __1);
+        public static void TwitchRainPrefix(ref int __0) => World.ShareOutTwitchRain(ref __0);
         public static void RainStepPrefix(object __instance) => World.RainStepStarting(__instance);
         public static void RainStepPostfix() => World.RainStepFinished();
         public static void BallRestoredPostfix(object __instance, int __0, Vector3 __1, Vector3 __2) => World.BallRestored(__instance, __0, __1, __2);
