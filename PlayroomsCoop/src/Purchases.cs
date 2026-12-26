@@ -177,6 +177,32 @@ namespace PlayroomsCoop
             return char.ToUpperInvariant(id[0]) + id.Substring(1);
         }
 
+        // what the game itself calls an upgrade, like Load (Push Broom)
+        private static bool _titleFailLogged;
+
+        private static string UpgradeTitle(object ss, string skillId)
+        {
+            try
+            {
+                var upgrades = R.Get(ss, "Skills");
+                var upgrade = R.Call(upgrades, "get_Item", skillId);
+                string title = R.Get<string>(upgrade, "DisplayName");
+                if (string.IsNullOrEmpty(title)) return Pretty(skillId);
+
+                var tool = R.Get(upgrade, "Category");
+                string toolName = R.Get<string>(tool, "DisplayName");
+                if (string.IsNullOrEmpty(toolName)) return title;
+
+                return $"{title} ({toolName})";
+            }
+            catch (Exception e)
+            {
+                if (!_titleFailLogged) Plugin.Log.LogWarning($"[Upgrades] couldn't read the game's name for {skillId}: {e.Message}");
+                _titleFailLogged = true;
+                return Pretty(skillId);
+            }
+        }
+
         private static void ApplySkill(string skillId, int target, bool notify)
         {
             var ss = SkillService();
@@ -211,7 +237,9 @@ namespace PlayroomsCoop
             _lastLevels = LiveLevels(ss);
             // showed event upgrade names in game too, the log line above is enough there
             // if (notify) CoopBehaviour.Notify($"{SteamNet.Plain(Net.NameOf(Net.Sender))} bought: {SteamNet.Plain(Pretty(skillId))}");
-            if (notify && !World.InEventRun()) CoopBehaviour.Notify($"{SteamNet.Plain(Net.NameOf(Net.Sender))} bought: {SteamNet.Plain(Pretty(skillId))}");
+            // this showed the internal name, the broom's Load came up as Shovel handle
+            // if (notify && !World.InEventRun()) CoopBehaviour.Notify($"{SteamNet.Plain(Net.NameOf(Net.Sender))} bought: {SteamNet.Plain(Pretty(skillId))}");
+            if (notify && !World.InEventRun()) CoopBehaviour.Notify($"{SteamNet.Plain(Net.NameOf(Net.Sender))} bought: {SteamNet.Plain(UpgradeTitle(ss, skillId))}");
             RefreshWindows();
         }
 
