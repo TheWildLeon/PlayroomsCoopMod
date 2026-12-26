@@ -232,6 +232,7 @@ namespace PlayroomsCoop
             ExtraLevels.Hooks();
             UnstuckHooks();
             HelpMenuHooks();
+            CoffeeHooks();
             EventHooks();
             Shared.Hooks();
             R.Patch(R.T("TwoPixels.Interactables.PurchaseInteractable"), "EquipPurchasedTool", 0, typeof(Hooks), nameof(Hooks.EquipToolPrefix), null);
@@ -730,6 +731,7 @@ namespace PlayroomsCoop
         public static void RainStepPrefix(object __instance) => World.RainStepStarting(__instance);
         public static void RainStepPostfix() => World.RainStepFinished();
         public static void BallRestoredPostfix(object __instance, int __0, Vector3 __1, Vector3 __2) => World.BallRestored(__instance, __0, __1, __2);
+        public static void TryDrinkPostfix(object __instance, bool __result) => World.CoffeeAsked(__instance, __result);
         public static bool RestartDayPrefix() => World.AllowRestartDay();
         public static void UnstuckCooldownPostfix(ref float __result) => World.OnUnstuckCooldown(ref __result);
     }

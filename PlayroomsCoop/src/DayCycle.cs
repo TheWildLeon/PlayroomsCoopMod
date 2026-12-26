@@ -359,6 +359,9 @@ namespace PlayroomsCoop
             if (_dayLastPhase < 0) { _dayLastPhase = phase; _dayLastDay = day; return; }
             if (phase == _dayLastPhase && day == _dayLastDay) return;
             if (day != _dayLastDay) RespawnNewDay();
+            bool nightEnded = _dayLastPhase == NightPhase && phase != NightPhase;
+            bool dayWentUp = day > _dayLastDay;
+            if (nightEnded || dayWentUp) Clock.Try(() => OpenCoffee(day), "open coffee");
             _dayLastPhase = phase; _dayLastDay = day;
             if (now < _dayIgnoreUntil) return;
             var w = Protocol.W.Begin(Msg.DayState); w.I32(phase); w.I32(day);
@@ -721,6 +724,64 @@ namespace PlayroomsCoop
                 R.Call(station, "RefreshState", true);
                 Plugin.Log.LogInfo($"[Day] {what} checked on day {day}: had today {hadToday}, busy {busy}, using it {sequenceRunning}");
             }
+        }
+
+        // coffee still said thats enough after a normal night, so it gets opened by hand every morning
+        private const string CoffeeStationT = "TwoPixels.Coffee.CoffeeStation";
+        private const string LastCoffeeDay = "coffee_last_day";
+
+        private static void OpenCoffee(int day)
+        {
+            foreach (var station in R.FindAll(R.T(CoffeeStationT)))
+            {
+                var statistics = R.Call(station, "GetStatisticService");
+                if (statistics == null)
+                {
+                    Plugin.Log.LogWarning($"[Day] couldn't open coffee on day {day}: no statistics yet");
+                    return;
+                }
+
+                int lastDay = LastCoffee(statistics);
+                bool locked = lastDay >= day;
+                if (locked) R.Call(statistics, "SetStatistic", LastCoffeeDay, day - 1);
+
+                string result = locked ? "was locked, opened it" : "already open";
+                Plugin.Log.LogInfo($"[Day] coffee on day {day}: last had on day {lastDay}, {result}");
+                return;
+            }
+        }
+
+        private static int LastCoffee(object statistics)
+        {
+            object lastDay = R.Call(statistics, "GetStatistic", LastCoffeeDay, null);
+            return Convert.ToInt32(lastDay);
+        }
+
+        // what the game thought when it said no to a coffee
+        private static void CoffeeHooks()
+        {
+            R.Patch(R.T(CoffeeStationT), "TryDrink", 0, typeof(Hooks), null, nameof(Hooks.TryDrinkPostfix));
+        }
+
+        internal static void CoffeeAsked(object station, bool gotCoffee)
+        {
+            if (gotCoffee) return;
+
+            Clock.Try(() =>
+            {
+                var statistics = R.Call(station, "GetStatisticService");
+                var clock = R.Call(station, "GetDayTimeService");
+                if (statistics == null || clock == null)
+                {
+                    Plugin.Log.LogWarning($"[Day] coffee refused: statistics found {statistics != null}, day clock found {clock != null}");
+                    return;
+                }
+
+                int day = Convert.ToInt32(R.Get(clock, "CurrentDay"));
+                int phase = Convert.ToInt32(R.Get(clock, "_phase"));
+                bool busy = R.Get<bool>(station, "_busy");
+                Plugin.Log.LogInfo($"[Day] coffee refused on day {day} phase {phase}: last had on day {LastCoffee(statistics)}, busy {busy}");
+            }, "coffee refused");
         }
 
         private static void BedCheckTick(float now)
