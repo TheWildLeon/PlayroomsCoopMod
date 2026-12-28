@@ -17,7 +17,6 @@ namespace PlayroomsCoop
         public static Feature Balls, Pits, Entity, Clock, Doors, Scares;
 
         private static bool _connected, _isHost;
-        internal static bool HostExpandedSkills = true;
         internal static bool IsGuest() => _connected && !_isHost;
         public static Vector3? LocalHead;
 
@@ -165,7 +164,9 @@ namespace PlayroomsCoop
         {
             if (!_hooksInstalled && now - _lastHookAttempt > 3f) { _lastHookAttempt = now; InstallHooks(); }
             if (!_connected && now - _lastWorldRefresh > 5f) T("find world", () => RefreshWorld(now));
-            T("extra levels", () => ExtraLevels.Tick(now));
+            // took the extra upgrade levels out, they kept getting lost
+            // T("extra levels", () => ExtraLevels.Tick(now));
+            T("old extra levels", () => OldExtraLevels.Tick(now));
             T("stray balls", () => Strays.Try(() => StrayTick(now), "stray balls"));
             T("lights out", () => LightsOut.Try(() => SmoothLightsOutTick(now), "smooth lights out"));
             if (!_connected) return;
@@ -229,7 +230,6 @@ namespace PlayroomsCoop
             FlightHooks();
             WaterHooks();
             R.Patch(R.T("TwoPixels.Player.HandVacuumAirLines"), "Tick", 6, typeof(Hooks), nameof(Hooks.HandVacAirPrefix), null);
-            ExtraLevels.Hooks();
             UnstuckHooks();
             HelpMenuHooks();
             CoffeeHooks();
@@ -684,9 +684,6 @@ namespace PlayroomsCoop
         public static void WaterSplashPostfix(Vector3 splashPoint, float strength) => World.OnLocalWater(0, splashPoint, strength);
         public static void WadePrefix(object __instance, out float __state) => __state = World.WadeTime(__instance);
         public static void WadePostfix(object __instance, Vector3 position, float __state) { if (World.WadeTime(__instance) != __state) World.OnLocalWater(1, position, 1f); }
-        public static void SkillSavePrefix() { try { ExtraLevels.BeforeSave(); } catch (Exception e) { Plugin.Log.LogError("[Extra levels] before save: " + e); } }
-        public static void SkillSavePostfix() { try { ExtraLevels.AfterSave(); } catch (Exception e) { Plugin.Log.LogError("[Extra levels] after save: " + e); } }
-        public static void SkillLoadPostfix() => ExtraLevels.OnLoaded();
         public static bool EquipToolPrefix() => Upgrades.OnEquipPurchasedTool();
         public static bool RobotSayPrefix(object __instance, ref bool __result) => Shared.OnSayPrefix(__instance, ref __result);
         public static void RobotSayPostfix(object __instance, object clip, bool interrupt, bool subtitle, bool __result) => Shared.OnSaid(__instance, clip, interrupt, subtitle, __result);

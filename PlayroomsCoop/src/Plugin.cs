@@ -32,7 +32,8 @@ namespace PlayroomsCoop
         // public const string Version = "1.3.6-test2";
         // public const string Version = "1.3.6";
         // public const string Version = "1.3.7";
-        public const string Version = "1.3.8";
+        // public const string Version = "1.3.8";
+        public const string Version = "1.3.9";
         public const string PRCNG = "621585539";
 
         internal static new ManualLogSource Log;
@@ -54,7 +55,6 @@ namespace PlayroomsCoop
         internal static ConfigEntry<float> BallCorrection;
         internal static ConfigEntry<bool> PerfLog, AutoLowerGraphics, TrimFarAway;
         internal static ConfigEntry<bool> SmoothLightsOut;
-        internal static ConfigEntry<bool> ExpandedSkills;
         internal static ConfigEntry<float> PileRadiusScale, LowFps;
 
         public override void Load()
@@ -105,7 +105,6 @@ namespace PlayroomsCoop
             AutoLowerGraphics = Config.Bind("Performance", "AutoLowerGraphics", true, "In co-op, lower some graphics (ball shadows, portal quality, ball detail, lamp shadows) step by step while your fps stays under LowFps, and put them back when it recovers.");
             LowFps = Config.Bind("Performance", "LowFps", 40f, "Frames per second below which AutoLowerGraphics starts lowering graphics.");
             TrimFarAway = Config.Bind("Performance", "TrimFarAway", true, "In co-op, always draw and simulate less far from you: water ripples, sleeping ball shadows, far ball detail and portal views. Balls other players move far from you skip the in-between motion and land where they stop. Set to false for solo-like detail.");
-            ExpandedSkills = Config.Bind("World", "ExpandedSkills", true, "Expanded skills: 32 upgrades go up to level 8 instead of 5. Your save only keeps the normal levels, the extra ones come back when you load. In co-op the host's choice is used. Turning it off takes effect after restarting the game.");
             SmoothLightsOut = Config.Bind("Performance", "SmoothLightsOut", true, "Spread the work the game does when the lights go out over more frames, so it hitches less. Reflections catch up a moment later. Works in solo too.");
             PerfLog = Config.Bind("Debug", "PerfLog", true, "Write a line to the log every 30 s showing how much frame time each co-op feature uses.");
             World.Init();

@@ -508,7 +508,9 @@ namespace PlayroomsCoop
             w.U8((byte)(Net.Peers.Count + 1));
             w.U64(Net.Me); w.U8(0); w.U8(_meReady ? (byte)1 : (byte)0); w.U8(ColorByte(Net.MyColor)); w.Str(SteamNet.MyName);
             foreach (var p in Net.Peers.Values) { w.U64(p.Id); w.U8((byte)p.Slot); w.U8(p.Ready ? (byte)1 : (byte)0); w.U8(ColorByte(p.Color)); w.Str(p.Name); }
-            w.U8(Plugin.ExpandedSkills.Value ? (byte)1 : (byte)0);
+            // older versions read this as the expanded skills setting, always off now
+            // w.U8(Plugin.ExpandedSkills.Value ? (byte)1 : (byte)0);
+            w.U8(0);
             w.SendAll(SteamNet.SendReliable);
             RefreshAvatarColors();
         }
@@ -539,13 +541,6 @@ namespace PlayroomsCoop
             }
             foreach (var id in new List<ulong>(Net.Peers.Keys)) if (!seen.Contains(id)) RemovePeer(id, false);
 
-            // expanded skills, guests follow the host
-            if (r.Remaining > 0)
-            {
-                bool hostExpanded = r.U8() == 1;
-                if (hostExpanded != World.HostExpandedSkills) Plugin.Log.LogInfo($"[Extra levels] the host has expanded skills {(hostExpanded ? "on" : "off")}");
-                World.HostExpandedSkills = hostExpanded;
-            }
             if (added && _worldStarted) World.OnPeerJoined();
             if (playing && !_playing)
             {
